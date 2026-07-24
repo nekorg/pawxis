@@ -6,13 +6,13 @@ import (
 	"testing"
 )
 
-func BenchmarkScaleNearestRGBA(b *testing.B) {
+func BenchmarkScaleImageRGBA(b *testing.B) {
 	src := benchmarkRGBA(640, 360)
 	dst := image.NewRGBA(image.Rect(0, 0, 160, 90))
 
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		scaleNearest(dst, src)
+		scaleImage(dst, src)
 	}
 }
 
