@@ -13,6 +13,7 @@ import (
 	"go.rockorager.dev/vaxis/log"
 	"go.rockorager.dev/vaxis/octreequant"
 	"go.rockorager.dev/vaxis/sixel"
+	xdraw "golang.org/x/image/draw"
 )
 
 // Alpha value that we consider to be transparent enough to use default
@@ -292,7 +293,7 @@ func (k *KittyImage) ResizePixels(w int, h int) {
 	var img image.Image = k.img
 	if nw != bounds.Dx() || nh != bounds.Dy() {
 		dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
-		scaleNearest(dst, k.img)
+		scaleImage(dst, k.img)
 		img = dst
 	}
 
@@ -575,74 +576,15 @@ func resizeImage(img image.Image, w int, h int, cellPixW int, cellPixH int) imag
 		newPixelHeight = int(sfY * float64(hPix))
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, newPixelWidth, newPixelHeight))
-	scaleNearest(dst, img)
+	scaleImage(dst, img)
 	return dst
 }
 
-func scaleNearest(dst *image.RGBA, src image.Image) {
-	switch src := src.(type) {
-	case *image.RGBA:
-		scaleNearestRGBA(dst, src)
-		return
-	case *image.NRGBA:
-		scaleNearestNRGBA(dst, src)
-		return
-	}
-	db := dst.Bounds()
-	sb := src.Bounds()
-	dx := db.Dx()
-	dy := db.Dy()
-	sx := sb.Dx()
-	sy := sb.Dy()
-	for y := 0; y < dy; y++ {
-		srcY := sb.Min.Y + y*sy/dy
-		for x := 0; x < dx; x++ {
-			srcX := sb.Min.X + x*sx/dx
-			dst.Set(x+db.Min.X, y+db.Min.Y, src.At(srcX, srcY))
-		}
-	}
-}
-
-func scaleNearestRGBA(dst *image.RGBA, src *image.RGBA) {
-	db := dst.Bounds()
-	sb := src.Bounds()
-	dx := db.Dx()
-	dy := db.Dy()
-	sx := sb.Dx()
-	sy := sb.Dy()
-	for y := 0; y < dy; y++ {
-		srcY := sb.Min.Y + y*sy/dy
-		dstOffset := dst.PixOffset(db.Min.X, db.Min.Y+y)
-		for x := 0; x < dx; x++ {
-			srcX := sb.Min.X + x*sx/dx
-			srcOffset := src.PixOffset(srcX, srcY)
-			copy(dst.Pix[dstOffset:dstOffset+4], src.Pix[srcOffset:srcOffset+4])
-			dstOffset += 4
-		}
-	}
-}
-
-func scaleNearestNRGBA(dst *image.RGBA, src *image.NRGBA) {
-	db := dst.Bounds()
-	sb := src.Bounds()
-	dx := db.Dx()
-	dy := db.Dy()
-	sx := sb.Dx()
-	sy := sb.Dy()
-	for y := 0; y < dy; y++ {
-		srcY := sb.Min.Y + y*sy/dy
-		dstOffset := dst.PixOffset(db.Min.X, db.Min.Y+y)
-		for x := 0; x < dx; x++ {
-			srcX := sb.Min.X + x*sx/dx
-			srcOffset := src.PixOffset(srcX, srcY)
-			a := uint32(src.Pix[srcOffset+3])
-			dst.Pix[dstOffset+0] = uint8(uint32(src.Pix[srcOffset+0]) * a / 0xff)
-			dst.Pix[dstOffset+1] = uint8(uint32(src.Pix[srcOffset+1]) * a / 0xff)
-			dst.Pix[dstOffset+2] = uint8(uint32(src.Pix[srcOffset+2]) * a / 0xff)
-			dst.Pix[dstOffset+3] = uint8(a)
-			dstOffset += 4
-		}
-	}
+// scaleImage resamples src into dst with a high-quality filter
+// (Catmull-Rom). Nearest-neighbor aliases badly when shrinking images to
+// terminal-cell sizes; this is used for every scaled graphic.
+func scaleImage(dst *image.RGBA, src image.Image) {
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), xdraw.Over, nil)
 }
 
 // FullBlockImage is an image composed of 0x20 characters. This is the most
