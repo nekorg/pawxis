@@ -1701,6 +1701,19 @@ func (vx *Vaxis) writeControlString(s string) {
 	}
 }
 
+// ControlWriter returns a writer for escape sequences that are not part of a
+// render, such as a terminal-specific protocol the application speaks itself.
+// Writes bypass the frame buffer and are serialized against rendering, so
+// they never land in the middle of one.
+func (vx *Vaxis) ControlWriter() io.Writer { return controlWriter{vx} }
+
+type controlWriter struct{ vx *Vaxis }
+
+func (w controlWriter) Write(p []byte) (int, error) {
+	w.vx.writeControl(p)
+	return len(p), nil
+}
+
 func (vx *Vaxis) sendQueries() {
 	// always query in the alt screen so a terminal who doesn't understand
 	// this doesn't get messed up. We are in full control of the alt screen
