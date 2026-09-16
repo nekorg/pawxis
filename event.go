@@ -16,6 +16,7 @@ type (
 	unicodeCoreCap         struct{}
 	kittyKeyboard          struct{}
 	kittyGraphics          struct{}
+	shmGraphics            struct{}
 	styledUnderlines       struct{}
 	truecolor              struct{}
 	notifyColorChange      struct{}

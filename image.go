@@ -2,6 +2,7 @@ package vaxis
 
 import (
 	"bytes"
+	"compress/zlib"
 	"encoding/base64"
 	"fmt"
 	"image"
@@ -125,6 +126,9 @@ type KittyImage struct {
 	uploaded int32
 	encoding int32
 	buf      *bytes.Buffer
+	// raw is straight (non premultiplied) rgba, set instead of buf when the
+	// image goes out as f=32 rather than a png.
+	raw []byte
 }
 
 func (vx *Vaxis) NewKittyGraphic(img image.Image) *KittyImage {
@@ -135,6 +139,34 @@ func (vx *Vaxis) NewKittyGraphic(img image.Image) *KittyImage {
 		id:  vx.nextGraphicID(),
 		buf: bytes.NewBuffer(nil),
 	}
+	return k
+}
+
+// NewKittyPixels wraps an image that is already exactly the size it will be
+// drawn at. Unlike [KittyImage.Resize] and [KittyImage.ResizePixels] it never
+// resamples, and an [image.NRGBA] goes out as raw straight-alpha rgba instead
+// of a png, through shared memory when the terminal can read ours. That is the
+// path for anything we rasterised ourselves, where a resample would only blur
+// it and a png round trip is pure cost.
+func (vx *Vaxis) NewKittyPixels(img image.Image) *KittyImage {
+	k := vx.NewKittyGraphic(img)
+	cellPixW, cellPixH := vx.cellPixelSize()
+	k.cellPixW = cellPixW
+	k.cellPixH = cellPixH
+	max := img.Bounds().Max
+	k.pw, k.ph = max.X, max.Y
+	k.w, k.h = 1, 1
+	if cellPixW > 0 {
+		k.w = (max.X + cellPixW - 1) / cellPixW
+	}
+	if cellPixH > 0 {
+		k.h = (max.Y + cellPixH - 1) / cellPixH
+	}
+	if nrgba, ok := img.(*image.NRGBA); ok && nrgba.Stride == 4*max.X {
+		k.raw = nrgba.Pix
+		return k
+	}
+	k.encode(img)
 	return k
 }
 
@@ -155,9 +187,13 @@ func (k *KittyImage) Draw(win Window) {
 	xOff, yOff := k.xOff, k.yOff
 	writeFunc := func(w io.Writer) {
 		if !atomicLoad(&k.uploaded) {
-			_, _ = w.Write(k.buf.Bytes())
+			if len(k.raw) > 0 {
+				k.writeRaw(w)
+			} else {
+				_, _ = w.Write(k.buf.Bytes())
+				k.buf.Reset()
+			}
 			atomicStore(&k.uploaded, true)
-			k.buf.Reset()
 		}
 		if xOff > 0 || yOff > 0 {
 			_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1,X=%d,Y=%d\x1B\\", k.id, pid, xOff, yOff)
@@ -343,6 +379,48 @@ func (k *KittyImage) encode(img image.Image) {
 		}
 		k.vx.PostEventBlocking(Redraw{})
 	}()
+}
+
+// writeRaw uploads the image as f=32 straight rgba. Shared memory costs one
+// short escape and no encoding at all; without it the pixels still beat a png,
+// deflated so the terminal is not made to read 64k of base64 for a line of
+// text.
+func (k *KittyImage) writeRaw(w io.Writer) {
+	if k.vx.caps.shmGraphics {
+		if name, err := newShmObject(k.raw); err == nil {
+			_, _ = fmt.Fprintf(w, "\x1B_Ga=t,f=32,t=s,s=%d,v=%d,i=%d;%s\x1B\\",
+				k.pw, k.ph, k.id, base64.StdEncoding.EncodeToString([]byte(name)))
+			return
+		}
+		log.Warn("shared memory graphics failed, falling back to inline transmission")
+	}
+
+	buf := bytes.NewBuffer(nil)
+	enc := base64.NewEncoder(base64.StdEncoding, buf)
+	zw := zlib.NewWriter(enc)
+	_, _ = zw.Write(k.raw)
+	_ = zw.Close()
+	_ = enc.Close()
+
+	chunk := make([]byte, 4096)
+	first := true
+	for buf.Len() > 0 {
+		n, err := buf.Read(chunk)
+		if err == io.EOF {
+			break
+		}
+		m := 1
+		if buf.Len() == 0 {
+			m = 0
+		}
+		if first {
+			_, _ = fmt.Fprintf(w, "\x1B_Ga=t,f=32,o=z,s=%d,v=%d,i=%d,m=%d;%s\x1B\\",
+				k.pw, k.ph, k.id, m, chunk[:n])
+			first = false
+			continue
+		}
+		_, _ = fmt.Fprintf(w, "\x1B_Gi=%d,m=%d;%s\x1B\\", k.id, m, chunk[:n])
+	}
 }
 
 type Sixel struct {

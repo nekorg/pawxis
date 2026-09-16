@@ -1,6 +1,7 @@
 package vaxis
 
 import (
+	"encoding/base64"
 	"fmt"
 )
 
@@ -21,6 +22,10 @@ const (
 	kittyKBPop    = "\x1b[<u"
 	// kitty graphics protocol
 	kittyGquery = "\x1b_Gi=1,a=q\x1b\\"
+	// shared memory graphics probe: a 1x1 rgba image the terminal opens,
+	// reads and discards. Its id is what tells the reply apart.
+	shmQueryID    = 2
+	shmQueryReply = "Gi=2;"
 	// sixel query XTSMGRAPHICS
 	xtsmSixelGeom = "\x1b[?2;1;0S"
 	// DECRQSS for DECSCUSR (query cursor style)
@@ -194,4 +199,11 @@ func xtgettcap(cap string) string {
 
 func hexEncode(cap string) string {
 	return fmt.Sprintf("%X", cap)
+}
+
+// shmQuery asks the terminal to read a shared memory object it has no reason
+// to keep. An OK reply means it can see what we write there.
+func shmQuery(name string) string {
+	return fmt.Sprintf("\x1b_Ga=q,i=%d,f=32,t=s,s=1,v=1;%s\x1b\\",
+		shmQueryID, base64.StdEncoding.EncodeToString([]byte(name)))
 }
