@@ -908,7 +908,10 @@ outerNew:
 			switch {
 			case next.Width == 0:
 				_, _ = vx.tw.WriteString(" ")
-			case next.Width > 1 && vx.caps.explicitWidth:
+			case vx.caps.explicitWidth && next.Width <= maxExplicitWidth && !isASCII(next.Grapheme):
+				// pin the cell count for anything the terminal might
+				// measure differently than we did. kitty's own spec says
+				// to do this for everything but ascii.
 				vx.tw.writeExplicitWidth(next.Width, next.Grapheme)
 			default:
 				_, _ = vx.tw.WriteString(next.Grapheme)
@@ -2166,6 +2169,16 @@ func (vx *Vaxis) characterWidth(s string) int {
 	w = vx.RenderedWidth(s)
 	vx.charCache[s] = w
 	return w
+}
+
+// CharacterWidth measures a grapheme cluster the way this terminal will render
+// it, caching the result. Callers laying out their own cells should use this
+// rather than the width uucode reports, which ignores terminal capabilities.
+//
+// Not safe for concurrent use: the cache behind it is unsynchronized, same as
+// [Window.Print].
+func (vx *Vaxis) CharacterWidth(s string) int {
+	return vx.characterWidth(s)
 }
 
 // SetMouseShape sets the shape of the mouse

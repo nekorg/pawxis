@@ -37,3 +37,15 @@ func gwidth(s string, method graphemeWidthMethod) int {
 		return total
 	}
 }
+
+// isASCII reports whether s is made only of ascii bytes. Those are the only
+// graphemes every terminal is guaranteed to measure the way we do, so they are
+// the only ones we write without pinning their width.
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i += 1 {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
