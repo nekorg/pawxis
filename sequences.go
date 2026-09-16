@@ -49,6 +49,8 @@ const (
 	mouseShape    = "\x1b]22;%s\x1b\\"
 	explicitWidth = "\x1b]66;w=%d;%s\x1b\\"
 	programStatus = "\x1b]7501;%s\x1b\\"
+	// the protocol caps the w key at 7 cells
+	maxExplicitWidth = 7
 
 	// SGR
 	sgrReset           = "\x1b[m"

@@ -3,6 +3,7 @@ package vaxis
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"go.rockorager.dev/vaxis/log"
@@ -14,6 +15,13 @@ func (vx *Vaxis) applyQuirks() {
 	case strings.HasPrefix(id, "kitty"):
 		log.Debug("kitty identified. applying quirks")
 		vx.caps.noZWJ = true
+		// The explicit width probe is a single round trip on a 50ms
+		// timeout, and losing it means we stop pinning cell widths and
+		// start disagreeing with kitty about complex scripts. kitty has
+		// had the text sizing protocol since 0.40, so just say so.
+		if atLeastKitty(id, 0, 40) {
+			vx.caps.explicitWidth = true
+		}
 	case strings.HasPrefix(id, "tmux "):
 		// Compare numeric versions, ignoring patch letters and RC suffixes.
 		version := strings.TrimPrefix(strings.TrimPrefix(id, "tmux "), "next-")
@@ -77,4 +85,30 @@ func (vx *Vaxis) applyQuirks() {
 	if os.Getenv("VAXIS_FORCE_XTWINOPS") != "" {
 		vx.xtwinops = true
 	}
+}
+
+// atLeastKitty reports whether a "kitty(x.y.z)" terminal id is at least
+// major.minor. An unparseable id counts as too old.
+func atLeastKitty(id string, major int, minor int) bool {
+	lo := strings.IndexByte(id, '(')
+	hi := strings.LastIndexByte(id, ')')
+	if lo < 0 || hi < lo {
+		return false
+	}
+	parts := strings.Split(id[lo+1:hi], ".")
+	if len(parts) < 2 {
+		return false
+	}
+	gotMajor, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return false
+	}
+	gotMinor, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return false
+	}
+	if gotMajor != major {
+		return gotMajor > major
+	}
+	return gotMinor >= minor
 }
