@@ -39,6 +39,7 @@ type capabilities struct {
 	explicitWidth      bool
 	sgrPixels          bool
 	programStatus      bool
+	shmGraphics        bool
 }
 
 type cursorState struct {
@@ -176,6 +177,10 @@ type Vaxis struct {
 	userCursorStyle  CursorStyle
 
 	xtwinops bool
+
+	// shmProbe is the shared memory object the capability probe left behind,
+	// cleared once the terminal has had its chance to claim it.
+	shmProbe string
 
 	withTty     string
 	withConsole Console
@@ -392,6 +397,11 @@ outer:
 				vx.mu.Lock()
 				vx.termID = ev
 				vx.mu.Unlock()
+			case shmGraphics:
+				log.Info("[capability] Shared memory graphics")
+				vx.mu.Lock()
+				vx.caps.shmGraphics = true
+				vx.mu.Unlock()
 			case capabilitySgrPixels:
 				log.Info("[capability] SGR Pixels supported")
 				if !opts.EnableSGRPixels {
@@ -408,6 +418,11 @@ outer:
 			}
 		}
 	}
+
+	// The terminal unlinks a shared memory object it accepted; this one is
+	// only still here if it never got that far.
+	unlinkShmObject(vx.shmProbe)
+	vx.shmProbe = ""
 
 	if vx.primaryScreen == nil {
 		vx.enterAltScreen()
@@ -1497,6 +1512,9 @@ func (vx *Vaxis) handleSequence(seq ansi.Sequence) {
 		}
 		if strings.HasPrefix(seq.Data, "G") {
 			vx.PostEventBlocking(kittyGraphics{})
+			if strings.HasPrefix(seq.Data, shmQueryReply) && strings.HasSuffix(seq.Data, ";OK") {
+				vx.PostEventBlocking(shmGraphics{})
+			}
 		}
 	case ansi.OSC:
 		if seq.InvalidUTF8 {
@@ -1846,6 +1864,14 @@ func (vx *Vaxis) sendQueries() {
 	_, _ = vx.tw.WriteControlString(xtsmSixelGeom)
 	// Can the terminal report its own size?
 	_, _ = vx.tw.WriteControlString(textAreaSize)
+
+	// Shared memory graphics probe. a=q makes the terminal open and read the
+	// object without storing anything, so an OK means the two processes really
+	// do share /dev/shm and we can skip base64 for every image after this.
+	if name, err := newShmObject([]byte{0, 0, 0, 0}); err == nil {
+		vx.shmProbe = name
+		_, _ = vx.tw.WriteControlString(shmQuery(name))
+	}
 
 	// Explicit width query
 	vx.tw.writeControlCUP(1, 1)
