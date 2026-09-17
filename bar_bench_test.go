@@ -99,3 +99,42 @@ func BenchmarkBarRowRefresh(b *testing.B) {
 		vx.tw.buf.Reset()
 	}
 }
+
+// BenchmarkBarSetCell* measure the write path, which is paid once per cell per
+// frame just like the diff is. Interning the strings into a pointer free
+// buffer made the diff twice as fast and this four times slower, which is why
+// the screen buffer is still []Cell. See wip/packed-screen-buffer.
+func BenchmarkBarSetCellASCII(b *testing.B) {
+	vx := newBarVaxis(b)
+	c := barCell("a", RGBColor(200, 200, 200), RGBColor(16, 16, 16))
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i += 1 {
+		for col := 0; col < barCols; col += 1 {
+			vx.screenNext.setCellDirect(col, 0, c)
+		}
+	}
+}
+
+func BenchmarkBarSetCellNerdFont(b *testing.B) {
+	vx := newBarVaxis(b)
+	// what a bar actually holds: mostly ascii, with an icon every few cells
+	icons := []string{"󰄨", "󰍛", "󰔏", "󰕾", "󰤨", "󰂀", "󰃭", "󰥔", "󰖟", "󰝚"}
+	cells := make([]Cell, barCols)
+	for col := range cells {
+		g := "a"
+		if col%24 == 0 {
+			g = icons[(col/24)%len(icons)]
+		}
+		cells[col] = barCell(g, RGBColor(200, 200, 200), RGBColor(16, 16, 16))
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i += 1 {
+		for col := 0; col < barCols; col += 1 {
+			vx.screenNext.setCellDirect(col, 0, cells[col])
+		}
+	}
+}
