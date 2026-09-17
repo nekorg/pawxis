@@ -185,6 +185,10 @@ func (k *KittyImage) Draw(win Window) {
 	// the low 16 are the height
 	pid := uint(col)<<16 | uint(row)
 	xOff, yOff := k.xOff, k.yOff
+	// q=2 on placements and deletes: they happen every frame and there is
+	// nothing to learn from the reply. Transmissions only take q=1, so a
+	// failed one still reports; kitty unlinks the shm object on success, so
+	// a silent failure would leak a file per redraw.
 	writeFunc := func(w io.Writer) {
 		if !atomicLoad(&k.uploaded) {
 			if len(k.raw) > 0 {
@@ -196,13 +200,13 @@ func (k *KittyImage) Draw(win Window) {
 			atomicStore(&k.uploaded, true)
 		}
 		if xOff > 0 || yOff > 0 {
-			_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1,X=%d,Y=%d\x1B\\", k.id, pid, xOff, yOff)
+			_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1,q=2,X=%d,Y=%d\x1B\\", k.id, pid, xOff, yOff)
 		} else {
-			_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1\x1B\\", k.id, pid)
+			_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1,q=2\x1B\\", k.id, pid)
 		}
 	}
 	deleteFunc := func(w io.Writer) {
-		_, _ = fmt.Fprintf(w, "\x1B_Ga=d,d=i,i=%d,p=%d\x1B\\", k.id, pid)
+		_, _ = fmt.Fprintf(w, "\x1B_Ga=d,d=i,i=%d,p=%d,q=2\x1B\\", k.id, pid)
 	}
 	placement := &placement{
 		col:      col,
@@ -220,7 +224,7 @@ func (k *KittyImage) Draw(win Window) {
 
 // Destroy deletes this image from memory
 func (k *KittyImage) Destroy() {
-	k.vx.writeControlString(fmt.Sprintf("\x1B_Ga=d,d=I,i=%d\x1B\\", k.id))
+	k.vx.writeControlString(fmt.Sprintf("\x1B_Ga=d,d=I,i=%d,q=2\x1B\\", k.id))
 }
 
 func (k *KittyImage) CellSize() (w int, h int) {
@@ -375,7 +379,7 @@ func (k *KittyImage) encode(img image.Image) {
 			if buf.Len() == 0 {
 				m = 0
 			}
-			fmt.Fprintf(k.buf, "\x1B_Gf=100,i=%d,m=%d;%s\x1B\\", k.id, m, string(b[:n]))
+			fmt.Fprintf(k.buf, "\x1B_Gf=100,q=1,i=%d,m=%d;%s\x1B\\", k.id, m, string(b[:n]))
 		}
 		k.vx.PostEventBlocking(Redraw{})
 	}()
@@ -388,7 +392,7 @@ func (k *KittyImage) encode(img image.Image) {
 func (k *KittyImage) writeRaw(w io.Writer) {
 	if k.vx.caps.shmGraphics {
 		if name, err := newShmObject(k.raw); err == nil {
-			_, _ = fmt.Fprintf(w, "\x1B_Ga=t,f=32,t=s,s=%d,v=%d,i=%d;%s\x1B\\",
+			_, _ = fmt.Fprintf(w, "\x1B_Ga=t,f=32,q=1,t=s,s=%d,v=%d,i=%d;%s\x1B\\",
 				k.pw, k.ph, k.id, base64.StdEncoding.EncodeToString([]byte(name)))
 			return
 		}
@@ -414,7 +418,7 @@ func (k *KittyImage) writeRaw(w io.Writer) {
 			m = 0
 		}
 		if first {
-			_, _ = fmt.Fprintf(w, "\x1B_Ga=t,f=32,o=z,s=%d,v=%d,i=%d,m=%d;%s\x1B\\",
+			_, _ = fmt.Fprintf(w, "\x1B_Ga=t,f=32,q=1,o=z,s=%d,v=%d,i=%d,m=%d;%s\x1B\\",
 				k.pw, k.ph, k.id, m, chunk[:n])
 			first = false
 			continue
