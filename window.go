@@ -197,7 +197,7 @@ func (win Window) Clear() {
 	// space and a cleared cell. \x00 is rendered as a space, but the
 	// internal model will differentiate
 	win.Fill(Cell{Character: Character{" ", 1}, Style: Style{}})
-	win.Vx.graphicsNext = []*placement{}
+	win.Vx.graphicsNext = map[placementKey]placer{}
 }
 
 // Print prints [Segment]s, with each block having a given style. Text will be

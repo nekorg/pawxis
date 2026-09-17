@@ -98,15 +98,15 @@ func TestQueryColorContextUsesFreshResponse(t *testing.T) {
 func TestRemoveImageRemovesFuturePlacements(t *testing.T) {
 	vx := &Vaxis{}
 	img := &Sixel{vx: vx, id: 7}
-	vx.graphicsLast = []*placement{{id: 7}}
-	vx.graphicsNext = []*placement{{id: 7}, {id: 8}}
+	vx.graphicsLast = map[placementKey]placer{{id: 7}: nil}
+	vx.graphicsNext = map[placementKey]placer{{id: 7}: nil, {id: 8}: nil}
 
 	vx.RemoveImage(img)
 
 	if len(vx.graphicsLast) != 1 {
 		t.Fatalf("graphicsLast len = %d, want 1", len(vx.graphicsLast))
 	}
-	if len(vx.graphicsNext) != 1 || vx.graphicsNext[0].id != 8 {
+	if _, ok := vx.graphicsNext[placementKey{id: 8}]; len(vx.graphicsNext) != 1 || !ok {
 		t.Fatalf("graphicsNext = %#v, want only id 8", vx.graphicsNext)
 	}
 }

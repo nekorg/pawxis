@@ -78,16 +78,19 @@ func imageID(img Image) (uint64, bool) {
 }
 
 func (vx *Vaxis) removeImagePlacement(id uint64) {
-	if len(vx.graphicsNext) == 0 {
-		return
-	}
-	next := make([]*placement, 0, len(vx.graphicsNext))
-	for _, placement := range vx.graphicsNext {
-		if placement.id != id {
-			next = append(next, placement)
+	for key := range vx.graphicsNext {
+		if key.id == id {
+			delete(vx.graphicsNext, key)
 		}
 	}
-	vx.graphicsNext = next
+}
+
+// place stages a placement for the next frame.
+func (vx *Vaxis) place(key placementKey, p placer) {
+	if vx.graphicsNext == nil {
+		vx.graphicsNext = map[placementKey]placer{}
+	}
+	vx.graphicsNext[key] = p
 }
 
 // NewImage creates a new image using the highest quality renderer the terminal
@@ -181,45 +184,41 @@ func (k *KittyImage) Draw(win Window) {
 	}
 	col, row := win.Origin()
 	log.Trace("placing kitty image at cell %d,%d", col, row)
-	// the pid is a 32 bit number where the high 16bits are the width and
-	// the low 16 are the height
-	pid := uint(col)<<16 | uint(row)
-	xOff, yOff := k.xOff, k.yOff
-	// q=2 on placements and deletes: they happen every frame and there is
-	// nothing to learn from the reply. Transmissions only take q=1, so a
-	// failed one still reports; kitty unlinks the shm object on success, so
-	// a silent failure would leak a file per redraw.
-	writeFunc := func(w io.Writer) {
-		if !atomicLoad(&k.uploaded) {
-			if len(k.raw) > 0 {
-				k.writeRaw(w)
-			} else {
-				_, _ = w.Write(k.buf.Bytes())
-				k.buf.Reset()
-			}
-			atomicStore(&k.uploaded, true)
-		}
-		if xOff > 0 || yOff > 0 {
-			_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1,q=2,X=%d,Y=%d\x1B\\", k.id, pid, xOff, yOff)
+	k.vx.place(placementKey{
+		col:  col,
+		row:  row,
+		id:   k.id,
+		w:    k.w,
+		h:    k.h,
+		xOff: k.xOff,
+		yOff: k.yOff,
+	}, k)
+}
+
+// writePlacement uploads the image if it has not gone out yet, then places it.
+// q=2 here and on the delete: placements happen every frame and there is
+// nothing to learn from the reply. Transmissions take q=1 so a failed one
+// still reports; kitty unlinks the shm object on success, so a silent failure
+// would leak a file per redraw.
+func (k *KittyImage) writePlacement(w io.Writer, p placementKey) {
+	if !atomicLoad(&k.uploaded) {
+		if len(k.raw) > 0 {
+			k.writeRaw(w)
 		} else {
-			_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1,q=2\x1B\\", k.id, pid)
+			_, _ = w.Write(k.buf.Bytes())
+			k.buf.Reset()
 		}
+		atomicStore(&k.uploaded, true)
 	}
-	deleteFunc := func(w io.Writer) {
-		_, _ = fmt.Fprintf(w, "\x1B_Ga=d,d=i,i=%d,p=%d,q=2\x1B\\", k.id, pid)
+	if p.xOff > 0 || p.yOff > 0 {
+		_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1,q=2,X=%d,Y=%d\x1B\\", k.id, p.pid(), p.xOff, p.yOff)
+		return
 	}
-	placement := &placement{
-		col:      col,
-		row:      row,
-		id:       k.id,
-		w:        k.w,
-		h:        k.h,
-		xOff:     xOff,
-		yOff:     yOff,
-		writeTo:  writeFunc,
-		deleteFn: deleteFunc,
-	}
-	k.vx.graphicsNext = append(k.vx.graphicsNext, placement)
+	_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1,q=2\x1B\\", k.id, p.pid())
+}
+
+func (k *KittyImage) deletePlacement(w io.Writer, p placementKey) {
+	_, _ = fmt.Fprintf(w, "\x1B_Ga=d,d=i,i=%d,p=%d,q=2\x1B\\", k.id, p.pid())
 }
 
 // Destroy deletes this image from memory
@@ -493,35 +492,41 @@ func (s *Sixel) Draw(win Window) {
 			})
 		}
 	}
-	writeFunc := func(w io.Writer) {
-		// Also need to set sixel value in here for Refresh cycles
-		for y := 0; y < s.h; y += 1 {
-			for x := 0; x < s.w; x += 1 {
-				win.SetCell(x, y, Cell{
-					sixel: true,
-				})
-			}
-		}
-		_, _ = w.Write(s.buf.Bytes())
-	}
 	col, row := win.Origin()
-	pw, ph := s.w, s.h
-	deleteFunc := func(w io.Writer) {
-		for y := 0; y < ph; y += 1 {
-			_, _ = fmt.Fprintf(w, "\x1b[%d;%dH%*s", row+y+1, col+1, pw, "")
+	log.Trace("placing sixel image at cell %d,%d", col, row)
+	// A sixel redraws by re-marking the window's cells, so unlike a kitty
+	// image it cannot place itself from the key alone.
+	s.vx.place(placementKey{
+		col: col,
+		row: row,
+		id:  s.id,
+		w:   s.w,
+		h:   s.h,
+	}, &sixelPlacement{s: s, win: win})
+}
+
+// sixelPlacement is a [Sixel] bound to the window it was drawn into.
+type sixelPlacement struct {
+	s   *Sixel
+	win Window
+}
+
+func (sp *sixelPlacement) writePlacement(w io.Writer, _ placementKey) {
+	// Also need to set sixel value in here for Refresh cycles
+	for y := 0; y < sp.s.h; y += 1 {
+		for x := 0; x < sp.s.w; x += 1 {
+			sp.win.SetCell(x, y, Cell{
+				sixel: true,
+			})
 		}
 	}
-	log.Trace("placing sixel image at cell %d,%d", col, row)
-	placement := &placement{
-		col:      col,
-		row:      row,
-		writeTo:  writeFunc,
-		deleteFn: deleteFunc,
-		id:       s.id,
-		w:        s.w,
-		h:        s.h,
+	_, _ = w.Write(sp.s.buf.Bytes())
+}
+
+func (sp *sixelPlacement) deletePlacement(w io.Writer, p placementKey) {
+	for y := 0; y < p.h; y += 1 {
+		_, _ = fmt.Fprintf(w, "\x1b[%d;%dH%*s", p.row+y+1, p.col+1, p.w, "")
 	}
-	s.vx.graphicsNext = append(s.vx.graphicsNext, placement)
 }
 
 // Destroy removes an image from memory. Call when done with this image
@@ -606,46 +611,32 @@ func (vx *Vaxis) NewSixel(img image.Image) *Sixel {
 	return s
 }
 
-// placement is an image placement. If two placements are identical, the
-// image will not be redrawn
-type placement struct {
-	writeTo  func(w io.Writer)
-	deleteFn func(w io.Writer)
-	col      int
-	row      int
-	id       uint64
-	w        int
-	h        int
-	xOff     int
-	yOff     int
+// placementKey is everything that makes two placements the same placement:
+// the same image, at the same size, in the same place. Comparable, so a frame
+// is diffed by map lookup rather than by comparing every old placement
+// against every new one.
+type placementKey struct {
+	col  int
+	row  int
+	id   uint64
+	w    int
+	h    int
+	xOff int
+	yOff int
 }
 
-// samePlacement compares two placements for equality. Two placements are
-// considered equal if it is the same image, with the same size, at the same
-// location
-func samePlacement(p1, p2 *placement) bool {
-	if p1.id != p2.id {
-		return false
-	}
-	if p1.col != p2.col {
-		return false
-	}
-	if p1.row != p2.row {
-		return false
-	}
-	if p1.w != p2.w {
-		return false
-	}
-	if p1.h != p2.h {
-		return false
-	}
-	if p1.xOff != p2.xOff {
-		return false
-	}
-	if p1.yOff != p2.yOff {
-		return false
-	}
-	return true
+// placer is whatever a placement belongs to. Writing and deleting are methods
+// on the image rather than closures built per placement, so a frame that
+// places ten tray icons allocates nothing.
+type placer interface {
+	writePlacement(w io.Writer, p placementKey)
+	deletePlacement(w io.Writer, p placementKey)
+}
+
+// pid packs a placement's cell position into the kitty placement id: the high
+// 16 bits are the column, the low 16 the row.
+func (p placementKey) pid() uint {
+	return uint(p.col)<<16 | uint(p.row)
 }
 
 // Resizes an image to fit within the provided rectangle (as cells). If the

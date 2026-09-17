@@ -135,8 +135,8 @@ type Vaxis struct {
 	screenNext       *screen
 	screenLast       *screen
 	primaryScreen    *primaryScreen
-	graphicsNext     []*placement
-	graphicsLast     []*placement
+	graphicsNext     map[placementKey]placer
+	graphicsLast     map[placementKey]placer
 	mouseShapeNext   MouseShape
 	mouseShapeLast   MouseShape
 	appIDLast        appID
@@ -667,35 +667,25 @@ func (vx *Vaxis) render() {
 		reposition bool
 		cursor     Style
 	)
-outerLast:
 	// Delete any placements we don't have this round
-	for _, p1 := range vx.graphicsLast {
+	for key, p := range vx.graphicsLast {
 		// Delete all previous placements on a refresh
-		if vx.refresh {
-			p1.deleteFn(vx.tw)
+		if _, still := vx.graphicsNext[key]; still && !vx.refresh {
 			continue
 		}
-		for _, p2 := range vx.graphicsNext {
-			if samePlacement(p1, p2) {
-				continue outerLast
-			}
-		}
-		p1.deleteFn(vx.tw)
+		p.deletePlacement(vx.tw, key)
 	}
 	if vx.refresh {
-		vx.graphicsLast = []*placement{}
+		vx.graphicsLast = nil
 	}
-outerNew:
 	// draw new placements
-	for _, p1 := range vx.graphicsNext {
-		for _, p2 := range vx.graphicsLast {
-			if samePlacement(p1, p2) {
-				// don't write existing placements
-				continue outerNew
-			}
+	for key, p := range vx.graphicsNext {
+		if _, drawn := vx.graphicsLast[key]; drawn {
+			// don't write existing placements
+			continue
 		}
-		vx.tw.writeCUP(p1.row+1, p1.col+1)
-		p1.writeTo(vx.tw)
+		vx.tw.writeCUP(key.row+1, key.col+1)
+		p.writePlacement(vx.tw, key)
 	}
 	// Save this frame as the last frame
 	vx.graphicsLast = vx.graphicsNext
