@@ -266,7 +266,7 @@ func (k *KittyImage) Resize(w int, h int) {
 	k.pw = max.X
 	k.ph = max.Y
 
-	k.encode(img)
+	k.upload(img)
 }
 
 // SetOffset sets the pixel offset within the first cell at which the
@@ -350,12 +350,40 @@ func (k *KittyImage) ResizePixels(w int, h int) {
 		k.h = 1
 	}
 
-	k.encode(img)
+	k.upload(img)
+}
+
+// upload stages a resampled image for transmission. Shared memory takes the
+// pixels as they are, so there is nothing to encode and nothing to wait for;
+// without it the png path still has to run on a goroutine.
+func (k *KittyImage) upload(img image.Image) {
+	if !k.vx.caps.shmGraphics {
+		k.encode(img)
+		return
+	}
+	k.raw = straightRGBA(img)
+	k.buf.Reset()
+	atomicStore(&k.uploaded, false)
+}
+
+// straightRGBA returns img as the un-premultiplied rgba kitty's f=32 wants.
+// Resampling happens in premultiplied [image.RGBA], which is the only way to
+// avoid fringing at an icon's edges, so this is the last step rather than the
+// format the scaler works in.
+func straightRGBA(img image.Image) []byte {
+	b := img.Bounds()
+	if n, ok := img.(*image.NRGBA); ok && n.Stride == 4*b.Dx() && b.Min == (image.Point{}) {
+		return n.Pix
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	xdraw.Draw(dst, dst.Bounds(), img, b.Min, xdraw.Src)
+	return dst.Pix
 }
 
 // encode re-encodes img for upload on a background goroutine and posts
 // a [Redraw] when the image is ready to draw.
 func (k *KittyImage) encode(img image.Image) {
+	k.raw = nil
 	atomicStore(&k.encoding, true)
 	go func() {
 		defer atomicStore(&k.encoding, false)
