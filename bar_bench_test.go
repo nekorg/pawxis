@@ -98,3 +98,41 @@ func BenchmarkBarRowRefresh(b *testing.B) {
 		vx.tw.buf.Reset()
 	}
 }
+
+// BenchmarkBarSetCellASCII and its non-ascii twin measure the one thing
+// packing the buffer made more expensive: a grapheme that is not single byte
+// ascii now costs a map lookup on the way in.
+func BenchmarkBarSetCellASCII(b *testing.B) {
+	vx := newBarVaxis(b)
+	c := barCell("a", RGBColor(200, 200, 200), RGBColor(16, 16, 16))
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i += 1 {
+		for col := 0; col < barCols; col += 1 {
+			vx.screenNext.setCellDirect(col, 0, c)
+		}
+	}
+}
+
+func BenchmarkBarSetCellNerdFont(b *testing.B) {
+	vx := newBarVaxis(b)
+	// what a bar actually holds: mostly ascii, with an icon every few cells
+	icons := []string{"󰄨", "󰍛", "󰔏", "󰕾", "󰤨", "󰂀", "󰃭", "󰥔", "󰖟", "󰝚"}
+	cells := make([]Cell, barCols)
+	for col := range cells {
+		g := "a"
+		if col%24 == 0 {
+			g = icons[(col/24)%len(icons)]
+		}
+		cells[col] = barCell(g, RGBColor(200, 200, 200), RGBColor(16, 16, 16))
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i += 1 {
+		for col := 0; col < barCols; col += 1 {
+			vx.screenNext.setCellDirect(col, 0, cells[col])
+		}
+	}
+}

@@ -40,8 +40,40 @@ func (s *screen) cell(col int, row int) Cell {
 	return s.strs.unpack(s.buf[s.index(col, row)])
 }
 
+// setCellDirect packs inline rather than calling pack. Handing an 80 byte Cell
+// to a real call, 240 times a frame, cost more than the packed diff saves.
 func (s *screen) setCellDirect(col int, row int, text Cell) {
-	s.buf[s.index(col, row)] = s.strs.pack(text)
+	t := s.strs
+	g := graphemeEmpty
+	if n := len(text.Grapheme); n == 1 && text.Grapheme[0] < 0x80 {
+		g = graphemeASCIIBase + uint32(text.Grapheme[0])
+	} else if n != 0 {
+		g = t.internGrapheme(text.Grapheme)
+	}
+	var link uint32
+	if text.Hyperlink != "" || text.HyperlinkParams != "" {
+		link = t.internLink(text.Hyperlink, text.HyperlinkParams)
+	}
+	w := text.Width
+	if w < 0 {
+		w = 0
+	} else if w > 255 {
+		w = 255
+	}
+	flags := uint8(text.UnderlineStyle) & 0x0f
+	if text.sixel {
+		flags |= flagSixel
+	}
+	s.buf[s.index(col, row)] = packedCell{
+		grapheme: g,
+		link:     link,
+		fg:       text.Foreground,
+		bg:       text.Background,
+		ul:       text.UnderlineColor,
+		attr:     text.Attribute,
+		width:    uint8(w),
+		flags:    flags,
+	}
 }
 
 // setStyleDirect restyles a cell without touching its grapheme, its width or

@@ -213,6 +213,9 @@ type primaryScreen struct {
 	rendered     bool
 	resized      bool
 	visualRows   int
+	// scratch buffers for one row of rendering, reused across frames.
+	packedScratch []packedCell
+	cellScratch   []Cell
 }
 
 // New creates a new [Vaxis] instance. Calling New will query the underlying
@@ -1048,7 +1051,10 @@ func (vx *Vaxis) renderPrimary() {
 	for row := 0; row < vx.screenNext.rows; row += 1 {
 		nextRow := vx.screenNext.row(row)
 		lastRow := vx.screenLast.row(row)
-		renderRow := make([]packedCell, len(nextRow))
+		if cap(primary.packedScratch) < len(nextRow) {
+			primary.packedScratch = make([]packedCell, len(nextRow))
+		}
+		renderRow := primary.packedScratch[:len(nextRow)]
 		changed := vx.refresh || forceRegionPaint
 		for col, pc := range nextRow {
 			renderRow[col] = printablePrimaryPacked(pc)
@@ -1060,7 +1066,15 @@ func (vx *Vaxis) renderPrimary() {
 			continue
 		}
 		copy(lastRow, renderRow)
-		_, _ = vx.tw.WriteString(EncodeCells(vx.unpackRow(trimPrimaryRenderRow(renderRow))))
+		trimmed := trimPrimaryRenderRow(renderRow)
+		if cap(primary.cellScratch) < len(trimmed) {
+			primary.cellScratch = make([]Cell, len(trimmed))
+		}
+		cells := primary.cellScratch[:len(trimmed)]
+		for i, pc := range trimmed {
+			cells[i] = vx.strs.unpack(pc)
+		}
+		_, _ = vx.tw.WriteString(EncodeCells(cells))
 		if row < vx.screenNext.rows-1 {
 			_, _ = vx.tw.WriteString("\r\n")
 		}
@@ -1129,16 +1143,6 @@ func trimPrimaryRenderRow(row []packedCell) []packedCell {
 
 func isDefaultPrimaryBlank(p packedCell) bool {
 	return printablePrimaryPacked(p) == packedCell{grapheme: graphemeSpace, width: 1}
-}
-
-// unpackRow turns a packed row back into cells for [EncodeCells], which is
-// public and takes them.
-func (vx *Vaxis) unpackRow(row []packedCell) []Cell {
-	out := make([]Cell, len(row))
-	for i, p := range row {
-		out[i] = vx.strs.unpack(p)
-	}
-	return out
 }
 
 func (vx *Vaxis) moveToPrimaryRegionStart(regionRows int) {

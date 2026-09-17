@@ -63,6 +63,11 @@ func (t *strTable) graphemeID(s string) uint32 {
 	if len(s) == 1 && s[0] < 0x80 {
 		return graphemeASCIIBase + uint32(s[0])
 	}
+	return t.internGrapheme(s)
+}
+
+//go:noinline
+func (t *strTable) internGrapheme(s string) uint32 {
 	if id, ok := t.graphemes[s]; ok {
 		return id
 	}
@@ -89,6 +94,11 @@ func (t *strTable) linkID(url string, params string) uint32 {
 	if url == "" && params == "" {
 		return 0
 	}
+	return t.internLink(url, params)
+}
+
+//go:noinline
+func (t *strTable) internLink(url string, params string) uint32 {
 	k := linkKey{url: url, params: params}
 	if id, ok := t.links[k]; ok {
 		return id
