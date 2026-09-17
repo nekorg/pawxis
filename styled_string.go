@@ -215,7 +215,7 @@ func (vx *Vaxis) NewStyledString(s string, defaultStyle Style) *StyledString {
 			s = s[g.End:]
 			width = uucode.StringWidth(grapheme)
 			switch {
-			case vx.caps.unicodeCore || vx.caps.explicitWidth:
+			case KittyOnlyBuild || vx.caps.unicodeCore || vx.caps.explicitWidth:
 				// we're done
 			case vx.caps.noZWJ:
 				width = gwidth(grapheme, noZWJ)
