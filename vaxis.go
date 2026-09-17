@@ -173,6 +173,7 @@ type Vaxis struct {
 	reqCursorPos     bool
 	cursorQueryMu    sync.Mutex
 	charCache        map[string]int
+	strs             *strTable
 	cursorNext       cursorState
 	cursorLast       cursorState
 	closed           bool
@@ -288,15 +289,13 @@ func New(opts Options) (*Vaxis, error) {
 	}
 
 	vx.queue = make(chan Event, opts.EventQueueSize)
-	vx.screenNext = newScreen()
-	vx.screenLast = newScreen()
+	vx.initScreens()
 	vx.chClipboard = make(chan string)
 	vx.chSigWinSz = make(chan os.Signal, 1)
 	vx.chSigKill = make(chan os.Signal, 1)
 	vx.chCursorPos = make(chan [2]int, 1)
 	vx.chQuit = make(chan bool)
 	vx.chSizeReport = make(chan sizeReport, 8)
-	vx.charCache = make(map[string]int, 256)
 	vx.chFg = make(chan string, 1)
 	vx.chBg = make(chan string, 1)
 	vx.chColor = make(chan string, 1)
@@ -537,6 +536,17 @@ func (vx *Vaxis) assumeKitty(opts Options) {
 	_, _ = vx.tw.WriteControlString(getAppID)
 }
 
+// initScreens builds the two screens and the caches they share. Both screens
+// have to be on the same [strTable] or their cell ids mean different strings;
+// taking it as a constructor argument makes that a compile error rather than a
+// rendering one.
+func (vx *Vaxis) initScreens() {
+	vx.strs = newStrTable()
+	vx.screenNext = newScreen(vx.strs)
+	vx.screenLast = newScreen(vx.strs)
+	vx.charCache = make(map[string]int, 256)
+}
+
 func kittyKeyboardFlags(opts Options) int {
 	flags := kittyKeyboardAllFlags
 	if opts.CSIuBitMask != 0 {
@@ -606,7 +616,9 @@ func (vx *Vaxis) Close() {
 	if vx.renders != 0 {
 		log.Info("Time/render: %s", vx.elapsed/time.Duration(vx.renders))
 	}
-	log.Info("Cached characters: %d", len(vx.charCache))
+	graphemes, links := vx.strs.size()
+	log.Info("Cached characters: %d, interned graphemes: %d, links: %d",
+		len(vx.charCache), graphemes, links)
 }
 
 func (vx *Vaxis) surfaceSize(size Resize) (cols int, rows int) {

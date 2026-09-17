@@ -43,13 +43,11 @@ func newPrimaryTestVaxis(cols, rows, regionHeight int) (*Vaxis, *primaryTestTTY)
 	tty := &primaryTestTTY{size: Resize{Cols: cols, Rows: rows}}
 	vx := &Vaxis{
 		tty:           tty,
-		screenNext:    newScreen(),
-		screenLast:    newScreen(),
 		primaryScreen: &primaryScreen{regionHeight: regionHeight},
 		winSize:       tty.size,
 		ready:         true,
-		charCache:     make(map[string]int),
 	}
+	vx.initScreens()
 	vx.tw = newWriter(vx)
 	winCols, winRows := vx.surfaceSize(tty.size)
 	vx.screenNext.resize(winCols, winRows)

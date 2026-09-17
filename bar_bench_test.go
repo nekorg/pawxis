@@ -13,8 +13,7 @@ const barCols = 240
 func newBarVaxis(b *testing.B) *Vaxis {
 	b.Helper()
 	vx := &Vaxis{}
-	vx.screenNext = newScreen()
-	vx.screenLast = newScreen()
+	vx.initScreens()
 	vx.screenNext.resize(barCols, 1)
 	vx.screenLast.resize(barCols, 1)
 	vx.caps.rgb = true

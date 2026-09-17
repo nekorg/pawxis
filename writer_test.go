@@ -7,11 +7,8 @@ import (
 )
 
 func newWriterTestVaxis(out *bytes.Buffer) *Vaxis {
-	vx := &Vaxis{
-		screenNext: newScreen(),
-		screenLast: newScreen(),
-		charCache:  make(map[string]int),
-	}
+	vx := &Vaxis{}
+	vx.initScreens()
 	vx.screenNext.resize(2, 1)
 	vx.screenLast.resize(2, 1)
 	vx.tw = &writer{
