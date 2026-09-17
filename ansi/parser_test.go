@@ -1285,3 +1285,26 @@ func TestOSC(t *testing.T) {
 		})
 	}
 }
+
+func TestCSINegativeParametersInInputMode(t *testing.T) {
+	// kitty's extended SGR-pixels mouse protocol reports coordinates
+	// outside the window as negative numbers (e.g. on mouse leave).
+	parse := NewParser(strings.NewReader("\x1b[<288;-13;-5M"), ParserModeInput)
+
+	seq := <-parse.Next()
+	csi, ok := seq.(CSI)
+	if !ok {
+		t.Fatalf("sequence = %T, want CSI", seq)
+	}
+	if got, want := csi.Final, rune('M'); got != want {
+		t.Fatalf("final = %q, want %q", got, want)
+	}
+	if got, want := csi.NumParameters, 3; got != want {
+		t.Fatalf("parameter count = %d, want %d", got, want)
+	}
+	for i, want := range []int{288, -13, -5} {
+		if got := csi.Param(i); got != want {
+			t.Fatalf("param %d = %d, want %d", i, got, want)
+		}
+	}
+}

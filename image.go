@@ -111,8 +111,14 @@ type KittyImage struct {
 	id       uint64
 	w        int
 	h        int
+	pw       int // encoded width in pixels
+	ph       int // encoded height in pixels
 	reqW     int
 	reqH     int
+	reqPW    int
+	reqPH    int
+	xOff     int // placement offset within the first cell, pixels
+	yOff     int
 	cellPixW int
 	cellPixH int
 	uploaded int32
@@ -145,13 +151,18 @@ func (k *KittyImage) Draw(win Window) {
 	// the pid is a 32 bit number where the high 16bits are the width and
 	// the low 16 are the height
 	pid := uint(col)<<16 | uint(row)
+	xOff, yOff := k.xOff, k.yOff
 	writeFunc := func(w io.Writer) {
 		if !atomicLoad(&k.uploaded) {
 			_, _ = w.Write(k.buf.Bytes())
 			atomicStore(&k.uploaded, true)
 			k.buf.Reset()
 		}
-		_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1\x1B\\", k.id, pid)
+		if xOff > 0 || yOff > 0 {
+			_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1,X=%d,Y=%d\x1B\\", k.id, pid, xOff, yOff)
+		} else {
+			_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1\x1B\\", k.id, pid)
+		}
 	}
 	deleteFunc := func(w io.Writer) {
 		_, _ = fmt.Fprintf(w, "\x1B_Ga=d,d=i,i=%d,p=%d\x1B\\", k.id, pid)
@@ -162,6 +173,8 @@ func (k *KittyImage) Draw(win Window) {
 		id:       k.id,
 		w:        k.w,
 		h:        k.h,
+		xOff:     xOff,
+		yOff:     yOff,
 		writeTo:  writeFunc,
 		deleteFn: deleteFunc,
 	}
@@ -193,6 +206,8 @@ func (k *KittyImage) Resize(w int, h int) {
 	}
 	k.reqW = w
 	k.reqH = h
+	k.reqPW = 0
+	k.reqPH = 0
 	k.cellPixW = cellPixW
 	k.cellPixH = cellPixH
 	img := resizeImage(k.img, w, h, cellPixW, cellPixH)
@@ -207,7 +222,99 @@ func (k *KittyImage) Resize(w int, h int) {
 	if max.Y%cellPixH != 0 {
 		k.h += 1
 	}
+	k.pw = max.X
+	k.ph = max.Y
 
+	k.encode(img)
+}
+
+// SetOffset sets the pixel offset within the first cell at which the
+// image is placed (the kitty graphics protocol X/Y placement keys).
+// Offsets must be non-negative and smaller than the cell size; values
+// are clamped at zero. Takes effect on the next Draw.
+func (k *KittyImage) SetOffset(x int, y int) {
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	k.xOff = x
+	k.yOff = y
+}
+
+// PixelSize returns the dimensions of the encoded image in pixels.
+func (k *KittyImage) PixelSize() (w int, h int) {
+	return k.pw, k.ph
+}
+
+// ResizePixels resizes the image to fit within a w x h pixel box,
+// preserving aspect ratio and upscaling if needed. Unlike Resize, the
+// encoded image is exactly the scaled bitmap: no cell rounding is
+// applied to it, so PixelSize afterwards reports the true footprint
+// (for pixel-precise placement together with SetOffset). Resizing is
+// done in a separate goroutine; a [Redraw] event is posted when
+// complete.
+func (k *KittyImage) ResizePixels(w int, h int) {
+	if w < 1 {
+		w = 1
+	}
+	if h < 1 {
+		h = 1
+	}
+	cellPixW, cellPixH := k.vx.cellPixelSize()
+	if k.reqPW == w && k.reqPH == h && k.cellPixW == cellPixW && k.cellPixH == cellPixH && k.buf.Len() == 0 && atomicLoad(&k.uploaded) {
+		return
+	}
+	k.reqPW = w
+	k.reqPH = h
+	k.reqW = 0
+	k.reqH = 0
+	k.cellPixW = cellPixW
+	k.cellPixH = cellPixH
+
+	bounds := k.img.Bounds()
+	sfX := float64(w) / float64(bounds.Dx())
+	sfY := float64(h) / float64(bounds.Dy())
+	sf := sfX
+	if sfY < sfX {
+		sf = sfY
+	}
+	nw := int(float64(bounds.Dx()) * sf)
+	nh := int(float64(bounds.Dy()) * sf)
+	if nw < 1 {
+		nw = 1
+	}
+	if nh < 1 {
+		nh = 1
+	}
+
+	var img image.Image = k.img
+	if nw != bounds.Dx() || nh != bounds.Dy() {
+		dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
+		scaleNearest(dst, k.img)
+		img = dst
+	}
+
+	k.pw = nw
+	k.ph = nh
+	if cellPixW > 0 {
+		k.w = (nw + cellPixW - 1) / cellPixW
+	} else {
+		k.w = 1
+	}
+	if cellPixH > 0 {
+		k.h = (nh + cellPixH - 1) / cellPixH
+	} else {
+		k.h = 1
+	}
+
+	k.encode(img)
+}
+
+// encode re-encodes img for upload on a background goroutine and posts
+// a [Redraw] when the image is ready to draw.
+func (k *KittyImage) encode(img image.Image) {
 	atomicStore(&k.encoding, true)
 	go func() {
 		defer atomicStore(&k.encoding, false)
@@ -400,6 +507,8 @@ type placement struct {
 	id          uint64
 	w           int
 	h           int
+	xOff        int
+	yOff        int
 	variant     string
 	generation  uint64
 }
@@ -421,6 +530,12 @@ func samePlacement(p1, p2 *placement) bool {
 		return false
 	}
 	if p1.h != p2.h {
+		return false
+	}
+	if p1.xOff != p2.xOff {
+		return false
+	}
+	if p1.yOff != p2.yOff {
 		return false
 	}
 	if p1.variant != p2.variant || p1.generation != p2.generation {

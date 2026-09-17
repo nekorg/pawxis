@@ -83,6 +83,7 @@ const (
 	mouseModShift = 0b00000100
 	mouseModAlt   = 0b00001000
 	mouseModCtrl  = 0b00010000
+	mouseLeave    = 0b100000000
 )
 
 func pixelToCell(px, length, cells int) int {
@@ -131,6 +132,9 @@ func parseMouseEvent(seq ansi.CSI, ws Resize, enableSGRPixels bool) (Mouse, bool
 	}
 
 	if enableSGRPixels {
+		if seq.Param(0)&mouseLeave != 0 {
+			mouse.EventType = EventLeave
+		}
 		mouse.XPixel = seq.Param(1)
 		mouse.YPixel = seq.Param(2)
 		mouse.Col = pixelToCell(mouse.XPixel, ws.XPixel, ws.Cols)

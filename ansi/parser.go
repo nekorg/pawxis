@@ -52,10 +52,12 @@ type Parser struct {
 	params          [MaxCSIParams]uint32
 	paramsLen       int
 	paramsColon     uint32
+	paramsNeg       uint32
 	paramsOverflow  bool
 	paramAcc        uint32
 	paramDigits     int
 	paramEmpty      bool
+	paramNeg        bool
 	final           rune
 
 	// we turn ignoreST on when we enter a state that can "only" be exited
@@ -269,10 +271,12 @@ func (p *Parser) clear() {
 	p.intermediateLen = 0
 	p.paramsLen = 0
 	p.paramsColon = 0
+	p.paramsNeg = 0
 	p.paramsOverflow = false
 	p.paramAcc = 0
 	p.paramDigits = 0
 	p.paramEmpty = false
+	p.paramNeg = false
 }
 
 // The private marker or intermediate character should be stored for later
@@ -341,6 +345,12 @@ func (p *Parser) param(r rune) {
 		p.paramAcc = 0
 		p.paramDigits = 0
 		p.paramEmpty = true
+	case '-':
+		// Negative parameters are not in ECMA-48, but kitty's extended
+		// SGR-pixels mouse protocol reports coordinates outside the
+		// window as negative numbers.
+		p.paramNeg = true
+		p.paramEmpty = false
 	default:
 		digit := uint32(r) - 0x30
 		if p.paramAcc > (^uint32(0)-digit)/10 {
@@ -358,6 +368,10 @@ func (p *Parser) addParam() {
 	if p.paramsLen >= MaxCSIParams {
 		p.paramsOverflow = true
 		return
+	}
+	if p.paramNeg {
+		p.paramsNeg |= 1 << uint(p.paramsLen)
+		p.paramNeg = false
 	}
 	p.params[p.paramsLen] = p.paramAcc
 	p.paramsLen += 1
@@ -383,6 +397,7 @@ func (p *Parser) csiDispatch(r rune) {
 	}
 	csi.NumParameters = p.paramsLen
 	csi.ColonSeparators = p.paramsColon
+	csi.NegativeParams = p.paramsNeg
 	if p.paramsLen <= InlineCSIParams {
 		copy(csi.Parameters[:], p.params[:p.paramsLen])
 	} else {
@@ -610,6 +625,11 @@ func csiEntry(r rune, p *Parser) stateFn {
 		// colorspace should be ignored
 		p.param(r)
 		return csiParam
+	case r == '-' && p.mode == ParserModeInput:
+		// kitty's extended SGR-pixels mouse protocol sends negative
+		// coordinates; only terminal input uses them
+		p.param(r)
+		return csiParam
 	case in(r, 0x3C, 0x3F):
 		p.collect(r)
 		return csiParam
@@ -645,6 +665,11 @@ func csiParam(r rune, p *Parser) stateFn {
 		// 0x3A is not per the PFW, but using colons is valid SGR
 		// syntax for separating params when including colorspace. The
 		// colorspace should be ignored
+		p.param(r)
+		return csiParam
+	case r == '-' && p.mode == ParserModeInput:
+		// kitty's extended SGR-pixels mouse protocol sends negative
+		// coordinates; only terminal input uses them
 		p.param(r)
 		return csiParam
 	case in(r, 0x40, 0x7E):
@@ -1148,7 +1173,11 @@ type CSI struct {
 	ExtraParameters []uint32
 	NumParameters   int
 	ColonSeparators uint32
-	Final           rune
+	// NegativeParams marks parameters that arrived with a leading '-'
+	// (kitty's extended SGR-pixels mouse protocol); Param applies the
+	// sign.
+	NegativeParams uint32
+	Final          rune
 }
 
 func (seq CSI) Intermediates() []rune {
@@ -1167,10 +1196,14 @@ func (seq CSI) Param(i int) int {
 		return 0
 	}
 	ret := seq.Params()[i]
-	if uint64(ret) > uint64(math.MaxInt) {
-		return math.MaxInt
+	v := math.MaxInt
+	if uint64(ret) <= uint64(math.MaxInt) {
+		v = int(ret)
 	}
-	return int(ret)
+	if i < MaxCSIParams && seq.NegativeParams&(1<<uint(i)) != 0 {
+		return -v
+	}
+	return v
 }
 
 func (seq CSI) ColonAfter(i int) bool {

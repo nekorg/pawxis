@@ -192,6 +192,8 @@ const (
 	EventMotion
 	// The key resulted from a paste
 	EventPaste
+	// A mouse leave event (see commit: https://github.com/kovidgoyal/kitty/commit/4d3bbd8 )
+	EventLeave
 )
 
 // String returns a human-readable description of the keypress, suitable for use
