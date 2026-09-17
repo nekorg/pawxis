@@ -10,6 +10,11 @@ import (
 )
 
 func (vx *Vaxis) applyQuirks() {
+	if KittyOnlyBuild || vx.kittyOnly {
+		// nothing to work around: the terminal is known, and every
+		// escape hatch below exists to describe one that is not.
+		return
+	}
 	id := string(vx.termID)
 	switch {
 	case strings.HasPrefix(id, "kitty"):

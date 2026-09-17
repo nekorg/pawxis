@@ -810,7 +810,7 @@ func (vx *Vaxis) render() {
 			}
 			lastRow[col] = next
 			if reposition {
-				if vx.caps.osc8 && cursor.Hyperlink != "" {
+				if (KittyOnlyBuild || vx.caps.osc8) && cursor.Hyperlink != "" {
 					cursor.Hyperlink = ""
 					vx.tw.writeOSC8("", "")
 				}
@@ -829,7 +829,7 @@ func (vx *Vaxis) render() {
 			if cursor.Foreground != next.Foreground {
 				fg := next.Foreground
 				ps := fg.Params()
-				if !vx.caps.rgb {
+				if !KittyOnlyBuild && !vx.caps.rgb {
 					ps = fg.asIndex().Params()
 				}
 				switch len(ps) {
@@ -852,7 +852,7 @@ func (vx *Vaxis) render() {
 			if cursor.Background != next.Background {
 				bg := next.Background
 				ps := bg.Params()
-				if !vx.caps.rgb {
+				if !KittyOnlyBuild && !vx.caps.rgb {
 					ps = bg.asIndex().Params()
 				}
 				switch len(ps) {
@@ -872,11 +872,11 @@ func (vx *Vaxis) render() {
 				}
 			}
 
-			if vx.caps.styledUnderlines {
+			if KittyOnlyBuild || vx.caps.styledUnderlines {
 				if cursor.UnderlineColor != next.UnderlineColor {
 					ul := next.UnderlineColor
 					ps := ul.Params()
-					if !vx.caps.rgb {
+					if !KittyOnlyBuild && !vx.caps.rgb {
 						ps = ul.asIndex().Params()
 					}
 					switch len(ps) {
@@ -968,7 +968,7 @@ func (vx *Vaxis) render() {
 
 			if cursor.UnderlineStyle != next.UnderlineStyle {
 				ulStyle := next.UnderlineStyle
-				switch vx.caps.styledUnderlines {
+				switch KittyOnlyBuild || vx.caps.styledUnderlines {
 				case true:
 					vx.tw.writeUnderlineStyle(ulStyle)
 				case false:
@@ -982,7 +982,7 @@ func (vx *Vaxis) render() {
 				}
 			}
 
-			if vx.caps.osc8 && cursor.Hyperlink != next.Hyperlink {
+			if (KittyOnlyBuild || vx.caps.osc8) && cursor.Hyperlink != next.Hyperlink {
 				link := next.Hyperlink
 				linkPs := next.HyperlinkParams
 				if link == "" {
@@ -1000,7 +1000,7 @@ func (vx *Vaxis) render() {
 			switch {
 			case next.Width == 0:
 				_, _ = vx.tw.WriteString(" ")
-			case vx.caps.explicitWidth && next.Width <= maxExplicitWidth && !isASCII(next.Grapheme):
+			case (KittyOnlyBuild || vx.caps.explicitWidth) && next.Width <= maxExplicitWidth && !isASCII(next.Grapheme):
 				// pin the cell count for anything the terminal might
 				// measure differently than we did. kitty's own spec says
 				// to do this for everything but ascii.
@@ -1019,7 +1019,7 @@ func (vx *Vaxis) render() {
 			col += skip
 		}
 	}
-	if vx.caps.osc8 && cursor.Hyperlink != "" {
+	if (KittyOnlyBuild || vx.caps.osc8) && cursor.Hyperlink != "" {
 		vx.tw.writeOSC8("", "")
 	}
 }
@@ -2438,7 +2438,7 @@ func (vx *Vaxis) advance(cell Cell) int {
 // This call can be expensive, callers should consider caching the result for
 // strings or characters which will need to be measured frequently
 func (vx *Vaxis) RenderedWidth(s string) int {
-	if vx.caps.unicodeCore || vx.caps.explicitWidth {
+	if KittyOnlyBuild || vx.caps.unicodeCore || vx.caps.explicitWidth {
 		return gwidth(s, unicodeStd)
 	}
 	if vx.caps.noZWJ {
