@@ -112,3 +112,71 @@ func (t *strTable) link(id uint32) (url string, params string) {
 func (t *strTable) size() (graphemes int, links int) {
 	return len(t.graphemeList), len(t.linkList)
 }
+
+// graphemeSpace is the id of " ", which the primary screen treats as blank.
+const graphemeSpace = graphemeASCIIBase + uint32(' ')
+
+// flagSixel marks a cell a sixel graphic was drawn over. The low four bits of
+// flags hold the [UnderlineStyle], which tops out at 5.
+const flagSixel uint8 = 1 << 4
+
+// packedCell is a [Cell] with its strings interned: 24 bytes, comparable, and
+// with no pointers for the garbage collector to walk or the compiler to guard
+// with a write barrier. The zero value unpacks to the zero Cell.
+type packedCell struct {
+	grapheme uint32
+	link     uint32
+	fg       Color
+	bg       Color
+	ul       Color
+	attr     AttributeMask
+	// width is [Character.Width] clamped to 0..255. Widths are never
+	// meaningfully negative and advance already treats those as no advance;
+	// the protocol caps explicit widths at 7, so the ceiling is unreachable.
+	width uint8
+	flags uint8
+}
+
+func (t *strTable) pack(c Cell) packedCell {
+	w := c.Width
+	if w < 0 {
+		w = 0
+	}
+	if w > 255 {
+		w = 255
+	}
+	flags := uint8(c.UnderlineStyle) & 0x0f
+	if c.sixel {
+		flags |= flagSixel
+	}
+	return packedCell{
+		grapheme: t.graphemeID(c.Grapheme),
+		link:     t.linkID(c.Hyperlink, c.HyperlinkParams),
+		fg:       c.Foreground,
+		bg:       c.Background,
+		ul:       c.UnderlineColor,
+		attr:     c.Attribute,
+		width:    uint8(w),
+		flags:    flags,
+	}
+}
+
+func (t *strTable) unpack(p packedCell) Cell {
+	url, params := t.link(p.link)
+	return Cell{
+		Character: Character{
+			Grapheme: t.grapheme(p.grapheme),
+			Width:    int(p.width),
+		},
+		Style: Style{
+			Hyperlink:       url,
+			HyperlinkParams: params,
+			Foreground:      p.fg,
+			Background:      p.bg,
+			UnderlineColor:  p.ul,
+			UnderlineStyle:  UnderlineStyle(p.flags & 0x0f),
+			Attribute:       p.attr,
+		},
+		sixel: p.flags&flagSixel != 0,
+	}
+}
