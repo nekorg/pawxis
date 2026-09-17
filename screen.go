@@ -4,11 +4,13 @@ type screen struct {
 	buf  []Cell
 	rows int
 	cols int
+	// strs interns the strings its cells carry. Both screens of a [Vaxis]
+	// share one, so an id from either means the same string.
+	strs *strTable
 }
 
-func newScreen() *screen {
-	std := &screen{}
-	return std
+func newScreen(strs *strTable) *screen {
+	return &screen{strs: strs}
 }
 
 func (s *screen) size() (cols int, rows int) {

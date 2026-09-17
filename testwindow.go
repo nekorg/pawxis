@@ -8,11 +8,8 @@ package vaxis
 // Not a terminal. [Vaxis.Render] and anything else that writes escapes will
 // not work on it.
 func NewOffscreenWindow(cols int, rows int) Window {
-	vx := &Vaxis{
-		screenNext: newScreen(),
-		screenLast: newScreen(),
-		charCache:  make(map[string]int),
-	}
+	vx := &Vaxis{}
+	vx.initScreens()
 	vx.screenNext.resize(cols, rows)
 	vx.screenLast.resize(cols, rows)
 	return vx.Window()

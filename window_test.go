@@ -10,11 +10,8 @@ func newPrintTruncateTestWindow(cols int) Window {
 }
 
 func newWindowTestWindow(cols int, rows int) Window {
-	vx := &Vaxis{
-		screenNext: newScreen(),
-		screenLast: newScreen(),
-		charCache:  make(map[string]int),
-	}
+	vx := &Vaxis{}
+	vx.initScreens()
 	vx.screenNext.resize(cols, rows)
 	vx.screenLast.resize(cols, rows)
 	return vx.Window()
@@ -80,10 +77,8 @@ func TestWrapDoesNotDropBufferedOverflow(t *testing.T) {
 }
 
 func TestNestedWindowSetCellClipsToParent(t *testing.T) {
-	vx := &Vaxis{
-		screenNext: newScreen(),
-		screenLast: newScreen(),
-	}
+	vx := &Vaxis{}
+	vx.initScreens()
 	vx.screenNext.resize(4, 4)
 	vx.screenLast.resize(4, 4)
 
@@ -101,10 +96,8 @@ func TestNestedWindowSetCellClipsToParent(t *testing.T) {
 }
 
 func TestNestedWindowSetCellWritesAbsolutePosition(t *testing.T) {
-	vx := &Vaxis{
-		screenNext: newScreen(),
-		screenLast: newScreen(),
-	}
+	vx := &Vaxis{}
+	vx.initScreens()
 	vx.screenNext.resize(4, 4)
 	vx.screenLast.resize(4, 4)
 
@@ -118,10 +111,8 @@ func TestNestedWindowSetCellWritesAbsolutePosition(t *testing.T) {
 }
 
 func TestNestedWindowSetStyleWritesAbsolutePosition(t *testing.T) {
-	vx := &Vaxis{
-		screenNext: newScreen(),
-		screenLast: newScreen(),
-	}
+	vx := &Vaxis{}
+	vx.initScreens()
 	vx.screenNext.resize(4, 4)
 	vx.screenLast.resize(4, 4)
 	vx.screenNext.setCellDirect(2, 2, Cell{Character: Character{Grapheme: "x", Width: 1}})
@@ -136,10 +127,8 @@ func TestNestedWindowSetStyleWritesAbsolutePosition(t *testing.T) {
 }
 
 func TestNestedWindowSetStyleClipsToParent(t *testing.T) {
-	vx := &Vaxis{
-		screenNext: newScreen(),
-		screenLast: newScreen(),
-	}
+	vx := &Vaxis{}
+	vx.initScreens()
 	vx.screenNext.resize(4, 4)
 	vx.screenLast.resize(4, 4)
 	vx.screenNext.setCellDirect(3, 2, Cell{Character: Character{Grapheme: "x", Width: 1}})

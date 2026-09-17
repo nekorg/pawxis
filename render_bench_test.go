@@ -8,8 +8,7 @@ import (
 
 func benchmarkRenderRefreshRGB(b *testing.B, cols int, rows int) {
 	vx := &Vaxis{}
-	vx.screenNext = newScreen()
-	vx.screenLast = newScreen()
+	vx.initScreens()
 	vx.screenNext.resize(cols, rows)
 	vx.screenLast.resize(cols, rows)
 	vx.caps.rgb = true
@@ -54,8 +53,7 @@ func BenchmarkRenderRefreshRGB200x60(b *testing.B) {
 
 func benchmarkRenderPartialRGB(b *testing.B, cols int, rows int, dirtyPct int) {
 	vx := &Vaxis{}
-	vx.screenNext = newScreen()
-	vx.screenLast = newScreen()
+	vx.initScreens()
 	vx.screenNext.resize(cols, rows)
 	vx.screenLast.resize(cols, rows)
 	vx.caps.rgb = true
