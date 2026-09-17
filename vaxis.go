@@ -102,6 +102,17 @@ type Options struct {
 	// no effect if DisableMouse is true
 	EnableSGRPixels bool
 
+	// KittyOnly asserts the terminal is kitty and skips capability
+	// detection: no queries, no round trips, no alt screen flip to ask them
+	// in. Being wrong about the terminal means a garbled screen, not a
+	// fallback. Every capability asserted here has been in kitty since
+	// 0.42.
+	//
+	// Building with the kittyonly tag turns this on for every instance and
+	// folds the compatibility branches out of the render loop too; see
+	// [KittyOnlyBuild].
+	KittyOnly bool
+
 	// PrimaryScreen enables primary-screen rendering. When set, Vaxis does not
 	// enter the alternate screen. Window returns a live region surface, and
 	// Append queues output to be written immediately before that region on the
@@ -159,6 +170,7 @@ type Vaxis struct {
 	closed           bool
 	refresh          bool
 	kittyFlags       int
+	kittyOnly        bool
 	disableMouse     bool
 	visibility       visibilityState
 	chFg             chan string
@@ -233,6 +245,7 @@ func New(opts Options) (*Vaxis, error) {
 	var err error
 	vx := &Vaxis{
 		kittyFlags: kittyKeyboardFlags(opts),
+		kittyOnly:  opts.KittyOnly || KittyOnlyBuild,
 		visibility: visibilityState{disabled: opts.DisableVisibilityReports},
 	}
 	if opts.PrimaryScreen != nil {
@@ -278,7 +291,65 @@ func New(opts Options) (*Vaxis, error) {
 		return nil, err
 	}
 
-	vx.sendQueries()
+	if vx.kittyOnly {
+		vx.assumeKitty(opts)
+	} else {
+		vx.sendQueries()
+		vx.awaitCapabilities(ctx, opts)
+	}
+
+	if vx.primaryScreen == nil {
+		vx.enterAltScreen()
+	}
+	vx.enableModes()
+	if !vx.noSignals {
+		vx.setupSignals()
+	}
+	vx.applyQuirks()
+
+	switch os.Getenv("VAXIS_GRAPHICS") {
+	case "none":
+		vx.graphicsProtocol = noGraphics
+	case "full":
+		vx.graphicsProtocol = fullBlock
+	case "half":
+		vx.graphicsProtocol = halfBlock
+	case "sixel":
+		vx.graphicsProtocol = sixelGraphics
+	case "kitty":
+		vx.graphicsProtocol = kitty
+	default:
+		// Use highest quality block renderer by default. Users will
+		// need to fallback on their own if not supported
+		if vx.graphicsProtocol < halfBlock {
+			vx.graphicsProtocol = halfBlock
+		}
+	}
+
+	ws, err := vx.reportWinsize()
+	if err != nil {
+		return nil, err
+	}
+	if ws.XPixel == 0 || ws.YPixel == 0 {
+		log.Debug("pixel size not reported, setting graphics protocol to half block")
+		vx.graphicsProtocol = halfBlock
+	}
+	vx.mu.Lock()
+	cols, rows := vx.surfaceSize(ws)
+	vx.screenNext.resize(cols, rows)
+	vx.screenLast.resize(cols, rows)
+	vx.winSize = ws
+	vx.ready = true
+	vx.mu.Unlock()
+	// Set the next style to be a CursorBlock by default.
+	vx.cursorNext.style = CursorBlock
+	vx.PostEvent(ws)
+	return vx, nil
+}
+
+// awaitCapabilities collects the replies to [Vaxis.sendQueries] until DA1
+// comes back, which every terminal answers last.
+func (vx *Vaxis) awaitCapabilities(ctx context.Context, opts Options) {
 outer:
 	for {
 		select {
@@ -407,54 +478,42 @@ outer:
 	// only still here if it never got that far.
 	unlinkShmObject(vx.shmProbe)
 	vx.shmProbe = ""
+}
 
-	if vx.primaryScreen == nil {
-		vx.enterAltScreen()
-	}
-	vx.enableModes()
-	if !vx.noSignals {
-		vx.setupSignals()
-	}
-	vx.applyQuirks()
+// assumeKitty fills in what [Vaxis.sendQueries] would have found out, for a
+// terminal we already know is kitty. Every one of these has been there since
+// 0.42, which is already the floor for talking to kitty's remote control at
+// all.
+func (vx *Vaxis) assumeKitty(opts Options) {
+	vx.caps.rgb = true
+	vx.caps.kittyGraphics = true
+	vx.caps.styledUnderlines = true
+	vx.caps.synchronizedUpdate = true
+	vx.caps.unicodeCore = true
+	vx.caps.explicitWidth = true
+	vx.caps.colorThemeUpdates = true
+	vx.caps.inBandResize = true
+	vx.caps.osc4 = true
+	vx.caps.osc8 = true
+	vx.caps.osc10 = true
+	vx.caps.osc11 = true
+	vx.caps.osc176 = true
+	vx.caps.reportSizeChars = true
+	vx.caps.reportSizePixels = true
+	vx.caps.shmGraphics = true
+	// kitty shapes emoji but does not join them
+	vx.caps.noZWJ = true
+	vx.graphicsProtocol = kitty
 
-	switch os.Getenv("VAXIS_GRAPHICS") {
-	case "none":
-		vx.graphicsProtocol = noGraphics
-	case "full":
-		vx.graphicsProtocol = fullBlock
-	case "half":
-		vx.graphicsProtocol = halfBlock
-	case "sixel":
-		vx.graphicsProtocol = sixelGraphics
-	case "kitty":
-		vx.graphicsProtocol = kitty
-	default:
-		// Use highest quality block renderer by default. Users will
-		// need to fallback on their own if not supported
-		if vx.graphicsProtocol < halfBlock {
-			vx.graphicsProtocol = halfBlock
-		}
-	}
+	vx.caps.kittyKeyboard = !opts.DisableKittyKeyboard
+	vx.caps.visibilityReports = !opts.DisableVisibilityReports
+	vx.caps.sgrPixels = opts.EnableSGRPixels
 
-	ws, err := vx.reportWinsize()
-	if err != nil {
-		return nil, err
-	}
-	if ws.XPixel == 0 || ws.YPixel == 0 {
-		log.Debug("pixel size not reported, setting graphics protocol to half block")
-		vx.graphicsProtocol = halfBlock
-	}
-	vx.mu.Lock()
-	cols, rows := vx.surfaceSize(ws)
-	vx.screenNext.resize(cols, rows)
-	vx.screenLast.resize(cols, rows)
-	vx.winSize = ws
-	vx.ready = true
-	vx.mu.Unlock()
-	// Set the next style to be a CursorBlock by default.
-	vx.cursorNext.style = CursorBlock
-	vx.PostEvent(ws)
-	return vx, nil
+	// enableModes turns in-band resize on, but the first report comes from
+	// the blind decset, and that report is what sizes the screen.
+	_, _ = vx.tw.WriteControlString(decset(inBandResize))
+	// Back up the app ID. The one query here that is not a capability probe.
+	_, _ = vx.tw.WriteControlString(getAppID)
 }
 
 func kittyKeyboardFlags(opts Options) int {
@@ -1798,54 +1857,60 @@ func (vx *Vaxis) sendQueries() {
 	_, _ = vx.tw.WriteControlString(primaryAttributes)
 }
 
-// enableModes enables all the modes we want
+// enableModes enables all the modes we want. One write: these went out as
+// fifteen separate syscalls, and every pawbar process pays for them at login.
 func (vx *Vaxis) enableModes() {
+	var b strings.Builder
+	b.Grow(256)
+
 	// kitty keyboard
 	if vx.caps.kittyKeyboard {
-		_, _ = vx.tw.WriteControlString(tparm(kittyKBEnable, vx.kittyFlags))
+		b.WriteString(tparm(kittyKBEnable, vx.kittyFlags))
 	}
 	// sixel scrolling
 	if vx.caps.sixels {
-		_, _ = vx.tw.WriteControlString(decset(sixelScrolling))
+		b.WriteString(decset(sixelScrolling))
 	}
 	// Mode 2027, unicode segmentation (for correct emoji/wc widths). We
 	// only enable if we don't also have explicitWidth
 	if vx.caps.unicodeCore && !vx.caps.explicitWidth {
-		_, _ = vx.tw.WriteControlString(decset(unicodeCore))
+		b.WriteString(decset(unicodeCore))
 	}
 
 	// Mode 2031: color scheme updates
 	if vx.caps.colorThemeUpdates {
-		_, _ = vx.tw.WriteControlString(decset(colorThemeUpdates))
+		b.WriteString(decset(colorThemeUpdates))
 		// Let's query the current mode also
-		_, _ = vx.tw.WriteControlString(tparm(dsr, colorThemeReq))
+		b.WriteString(tparm(dsr, colorThemeReq))
 	}
 	if vx.caps.visibilityReports {
 		// Enabling mode 2033 immediately reports the current state.
-		_, _ = vx.tw.WriteControlString(decset(visibilityReports))
+		b.WriteString(decset(visibilityReports))
 	}
 	if vx.caps.inBandResize {
-		_, _ = vx.tw.WriteControlString(decset(inBandResize))
+		b.WriteString(decset(inBandResize))
 	}
 
-	_, _ = vx.tw.WriteControlString(decset(mouseFocusEvents)) // window focus events
+	b.WriteString(decset(mouseFocusEvents)) // window focus events
 	// TODO: query for bracketed paste support?
-	_, _ = vx.tw.WriteControlString(decset(bracketedPaste)) // bracketed paste
-	_, _ = vx.tw.WriteControlString(decset(cursorKeys))     // application cursor keys
-	_, _ = vx.tw.WriteControlString(applicationMode)        // application cursor keys mode
+	b.WriteString(decset(bracketedPaste)) // bracketed paste
+	b.WriteString(decset(cursorKeys))     // application cursor keys
+	b.WriteString(applicationMode)        // application cursor keys mode
 
 	// TODO: Query for mouse modes or just hope for the best? In the
 	// meantime, we enable button events, then all events. Terminals which
 	// support both will enable the latter. Terminals which support only the
 	// first will enable button events, then ignore the all events mode.
 	if !vx.disableMouse {
-		_, _ = vx.tw.WriteControlString(decset(mouseButtonEvents))
-		_, _ = vx.tw.WriteControlString(decset(mouseAllEvents))
-		_, _ = vx.tw.WriteControlString(decset(mouseSGR))
+		b.WriteString(decset(mouseButtonEvents))
+		b.WriteString(decset(mouseAllEvents))
+		b.WriteString(decset(mouseSGR))
 		if vx.caps.sgrPixels {
-			_, _ = vx.tw.WriteControlString(decset(mouseSGRPixels))
+			b.WriteString(decset(mouseSGRPixels))
 		}
 	}
+
+	_, _ = vx.tw.WriteControlString(b.String())
 }
 
 func (vx *Vaxis) disableModes() {
