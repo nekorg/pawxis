@@ -3,8 +3,11 @@ package vaxis
 import "testing"
 
 func benchmarkSetCellWindow(depth int) Window {
-	vx := &Vaxis{}
-	vx.initScreens()
+	vx := &Vaxis{
+		screenNext: newScreen(),
+		screenLast: newScreen(),
+		charCache:  make(map[string]int),
+	}
 	vx.screenNext.resize(200, 80)
 	vx.screenLast.resize(200, 80)
 

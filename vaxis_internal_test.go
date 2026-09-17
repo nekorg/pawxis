@@ -233,11 +233,12 @@ func TestQueryBackgroundContextTimesOut(t *testing.T) {
 
 func TestInBandResizePostsResizeWithoutApplying(t *testing.T) {
 	vx := &Vaxis{
-		queue:   make(chan Event, 1),
-		winSize: Resize{Cols: 80, Rows: 24, XPixel: 800, YPixel: 480},
-		ready:   true,
+		queue:      make(chan Event, 1),
+		screenNext: newScreen(),
+		screenLast: newScreen(),
+		winSize:    Resize{Cols: 80, Rows: 24, XPixel: 800, YPixel: 480},
+		ready:      true,
 	}
-	vx.initScreens()
 	vx.screenNext.resize(80, 24)
 	vx.screenLast.resize(80, 24)
 
@@ -345,9 +346,10 @@ func TestVisibilityModeReportPostsCapability(t *testing.T) {
 
 func TestResizeAppliesResizeEvent(t *testing.T) {
 	vx := &Vaxis{
-		winSize: Resize{Cols: 80, Rows: 24, XPixel: 800, YPixel: 480},
+		screenNext: newScreen(),
+		screenLast: newScreen(),
+		winSize:    Resize{Cols: 80, Rows: 24, XPixel: 800, YPixel: 480},
 	}
-	vx.initScreens()
 	vx.screenNext.resize(80, 24)
 	vx.screenLast.resize(80, 24)
 
@@ -371,9 +373,10 @@ func TestResizeAppliesResizeEvent(t *testing.T) {
 func TestResizeSameSizeIsIdempotent(t *testing.T) {
 	size := Resize{Cols: 80, Rows: 24, XPixel: 800, YPixel: 480}
 	vx := &Vaxis{
-		winSize: size,
+		screenNext: newScreen(),
+		screenLast: newScreen(),
+		winSize:    size,
 	}
-	vx.initScreens()
 	vx.screenNext.resize(80, 24)
 	vx.screenLast.resize(80, 24)
 

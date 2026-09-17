@@ -3,7 +3,7 @@ package vaxis
 import "testing"
 
 func benchmarkScreenResize(b *testing.B, cols int, rows int) {
-	s := newScreen(newStrTable())
+	s := newScreen()
 
 	b.ReportAllocs()
 	b.ResetTimer()

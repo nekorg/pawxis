@@ -173,7 +173,6 @@ type Vaxis struct {
 	reqCursorPos     bool
 	cursorQueryMu    sync.Mutex
 	charCache        map[string]int
-	strs             *strTable
 	cursorNext       cursorState
 	cursorLast       cursorState
 	closed           bool
@@ -289,13 +288,15 @@ func New(opts Options) (*Vaxis, error) {
 	}
 
 	vx.queue = make(chan Event, opts.EventQueueSize)
-	vx.initScreens()
+	vx.screenNext = newScreen()
+	vx.screenLast = newScreen()
 	vx.chClipboard = make(chan string)
 	vx.chSigWinSz = make(chan os.Signal, 1)
 	vx.chSigKill = make(chan os.Signal, 1)
 	vx.chCursorPos = make(chan [2]int, 1)
 	vx.chQuit = make(chan bool)
 	vx.chSizeReport = make(chan sizeReport, 8)
+	vx.charCache = make(map[string]int, 256)
 	vx.chFg = make(chan string, 1)
 	vx.chBg = make(chan string, 1)
 	vx.chColor = make(chan string, 1)
@@ -536,17 +537,6 @@ func (vx *Vaxis) assumeKitty(opts Options) {
 	_, _ = vx.tw.WriteControlString(getAppID)
 }
 
-// initScreens builds the two screens and the caches they share. Both screens
-// have to be on the same [strTable] or their cell ids mean different strings;
-// taking it as a constructor argument makes that a compile error rather than a
-// rendering one.
-func (vx *Vaxis) initScreens() {
-	vx.strs = newStrTable()
-	vx.screenNext = newScreen(vx.strs)
-	vx.screenLast = newScreen(vx.strs)
-	vx.charCache = make(map[string]int, 256)
-}
-
 func kittyKeyboardFlags(opts Options) int {
 	flags := kittyKeyboardAllFlags
 	if opts.CSIuBitMask != 0 {
@@ -616,9 +606,7 @@ func (vx *Vaxis) Close() {
 	if vx.renders != 0 {
 		log.Info("Time/render: %s", vx.elapsed/time.Duration(vx.renders))
 	}
-	graphemes, links := vx.strs.size()
-	log.Info("Cached characters: %d, interned graphemes: %d, links: %d",
-		len(vx.charCache), graphemes, links)
+	log.Info("Cached characters: %d", len(vx.charCache))
 }
 
 func (vx *Vaxis) surfaceSize(size Resize) (cols int, rows int) {
@@ -798,31 +786,29 @@ func (vx *Vaxis) render() {
 		nextRow := vx.screenNext.row(row)
 		lastRow := vx.screenLast.row(row)
 		for col := 0; col < len(nextRow); col += 1 {
-			pnext := nextRow[col]
-			if pnext.flags&flagSixel != 0 {
-				lastRow[col].flags |= flagSixel
+			next := nextRow[col]
+			if next.sixel {
+				lastRow[col].sixel = true
 				reposition = true
 				continue
 			}
-			if pnext == lastRow[col] && !vx.refresh {
+			if next == lastRow[col] && !vx.refresh {
 				reposition = true
 				// Advance the column by the width of this
 				// character
-				skip := vx.advancePacked(pnext)
+				skip := vx.advance(next)
+				// skip := advance(next.Content)
 				for i := 1; i < skip+1; i += 1 {
 					if col+i >= len(nextRow) {
 						break
 					}
 					// null out any cells we end up skipping
-					lastRow[col+i] = packedCell{}
+					lastRow[col+i] = Cell{}
 				}
 				col += skip
 				continue
 			}
-			lastRow[col] = pnext
-			// Everything past here needs the strings back, and this is
-			// the only path that does.
-			next := vx.strs.unpack(pnext)
+			lastRow[col] = next
 			if reposition {
 				if (KittyOnlyBuild || vx.caps.osc8) && cursor.Hyperlink != "" {
 					cursor.Hyperlink = ""
@@ -1028,7 +1014,7 @@ func (vx *Vaxis) render() {
 					break
 				}
 				// null out any cells we end up skipping
-				lastRow[col+i] = packedCell{}
+				lastRow[col+i] = Cell{}
 			}
 			col += skip
 		}
@@ -1110,11 +1096,11 @@ func (vx *Vaxis) renderPrimary() {
 	for row := 0; row < vx.screenNext.rows; row += 1 {
 		nextRow := vx.screenNext.row(row)
 		lastRow := vx.screenLast.row(row)
-		renderRow := make([]packedCell, len(nextRow))
+		renderRow := make([]Cell, len(nextRow))
 		changed := vx.refresh || forceRegionPaint
-		for col, pc := range nextRow {
-			renderRow[col] = printablePrimaryPacked(pc)
-			if renderRow[col] != printablePrimaryPacked(lastRow[col]) {
+		for col, cell := range nextRow {
+			renderRow[col] = printablePrimaryCell(cell)
+			if renderRow[col] != printablePrimaryCell(lastRow[col]) {
 				changed = true
 			}
 		}
@@ -1122,7 +1108,7 @@ func (vx *Vaxis) renderPrimary() {
 			continue
 		}
 		copy(lastRow, renderRow)
-		_, _ = vx.tw.WriteString(EncodeCells(vx.unpackRow(trimPrimaryRenderRow(renderRow))))
+		_, _ = vx.tw.WriteString(EncodeCells(trimPrimaryRenderRow(renderRow)))
 		if row < vx.screenNext.rows-1 {
 			_, _ = vx.tw.WriteString("\r\n")
 		}
@@ -1208,8 +1194,8 @@ func (vx *Vaxis) primaryRegionChanged() bool {
 	for row := 0; row < vx.screenNext.rows; row += 1 {
 		nextRow := vx.screenNext.row(row)
 		lastRow := vx.screenLast.row(row)
-		for col, pc := range nextRow {
-			if printablePrimaryPacked(pc) != printablePrimaryPacked(lastRow[col]) {
+		for col, cell := range nextRow {
+			if printablePrimaryCell(cell) != printablePrimaryCell(lastRow[col]) {
 				return true
 			}
 		}
@@ -1225,8 +1211,8 @@ func (vx *Vaxis) primaryVisualRowsForWidth(width int) int {
 	for row := 0; row < vx.screenLast.rows; row++ {
 		cells := trimPrimaryRenderRow(vx.screenLast.row(row))
 		cols := 0
-		for _, pc := range cells {
-			w := int(pc.width)
+		for _, cell := range cells {
+			w := cell.Width
 			if w <= 0 {
 				w = 1
 			}
@@ -1237,17 +1223,14 @@ func (vx *Vaxis) primaryVisualRowsForWidth(width int) int {
 	return max(1, rows)
 }
 
-// printablePrimaryPacked is printablePrimaryCell without unpacking: an empty
-// grapheme renders as a space, and the primary screen compares rows on that.
-func printablePrimaryPacked(p packedCell) packedCell {
-	if p.grapheme == graphemeEmpty {
-		p.grapheme = graphemeSpace
-		p.width = 1
+func printablePrimaryCell(cell Cell) Cell {
+	if cell.Grapheme == "" {
+		cell.Character = Character{Grapheme: " ", Width: 1}
 	}
-	return p
+	return cell
 }
 
-func trimPrimaryRenderRow(row []packedCell) []packedCell {
+func trimPrimaryRenderRow(row []Cell) []Cell {
 	end := len(row)
 	for end > 0 && isDefaultPrimaryBlank(row[end-1]) {
 		end--
@@ -1255,18 +1238,8 @@ func trimPrimaryRenderRow(row []packedCell) []packedCell {
 	return row[:end]
 }
 
-func isDefaultPrimaryBlank(p packedCell) bool {
-	return printablePrimaryPacked(p) == packedCell{grapheme: graphemeSpace, width: 1}
-}
-
-// unpackRow turns a packed row back into cells for [EncodeCells], which is
-// public and takes them.
-func (vx *Vaxis) unpackRow(row []packedCell) []Cell {
-	out := make([]Cell, len(row))
-	for i, p := range row {
-		out[i] = vx.strs.unpack(p)
-	}
-	return out
+func isDefaultPrimaryBlank(cell Cell) bool {
+	return printablePrimaryCell(cell) == Cell{Character: Character{Grapheme: " ", Width: 1}}
 }
 
 func (vx *Vaxis) moveToPrimaryRegionStart(regionRows int) {
@@ -2443,19 +2416,6 @@ func (vx *Vaxis) Bell() {
 }
 
 // advance returns the extra amount to advance the column by when rendering
-// advancePacked is advance without unpacking. It only reaches for the
-// grapheme when the width was never measured.
-func (vx *Vaxis) advancePacked(p packedCell) int {
-	w := int(p.width)
-	if w == 0 {
-		w = vx.characterWidth(vx.strs.grapheme(p.grapheme))
-	}
-	if w < 1 {
-		return 0
-	}
-	return w - 1
-}
-
 func (vx *Vaxis) advance(cell Cell) int {
 	if cell.Width == 0 {
 		cell.Width = vx.characterWidth(cell.Grapheme)
