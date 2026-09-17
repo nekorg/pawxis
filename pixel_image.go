@@ -65,30 +65,38 @@ func (p *PixelImage) Draw(at PixelPlacement) {
 	}
 	variant := fmt.Sprintf("%d/%d/%d/%d/%d/%d/%d/%d", at.ID, at.SourceX, at.SourceY,
 		at.SourceWidth, at.SourceHeight, at.Columns, at.Rows, at.Z)
-	write := func(w io.Writer) {
-		if !p.uploaded || p.uploadEpoch != p.vx.graphicsEpoch {
-			p.writeUpload(w)
-			p.uploaded = true
-			p.uploadEpoch = p.vx.graphicsEpoch
+	// drawing the same id again replaces what is queued under it
+	for key := range p.vx.graphicsNext {
+		if key.id == p.id && key.pixelID == at.ID {
+			delete(p.vx.graphicsNext, key)
 		}
-		_, _ = fmt.Fprintf(w, "\x1b_Ga=p,i=%d,p=%d,x=%d,y=%d,w=%d,h=%d,c=%d,r=%d,z=%d,C=1,q=2\x1b\\",
-			p.id, at.ID, at.SourceX, at.SourceY, at.SourceWidth, at.SourceHeight, at.Columns, at.Rows, at.Z)
 	}
-	deletePlacement := func(w io.Writer) {
-		_, _ = fmt.Fprintf(w, "\x1b_Ga=d,d=i,i=%d,p=%d,q=2\x1b\\", p.id, at.ID)
-	}
-	next := &placement{
-		writeTo: write, deleteFn: deletePlacement, pixelImage: p, placementID: at.ID,
+	p.vx.place(placementKey{
 		col: at.Column, row: at.Row, id: p.id, w: at.Columns, h: at.Rows,
-		variant: variant, generation: p.generation,
+		pixelID: at.ID, variant: variant, generation: p.generation,
+	}, &pixelPlacement{img: p, at: at})
+}
+
+// pixelPlacement is one queued placement of a PixelImage. The key cannot hold
+// the source rectangle and z, so they travel here.
+type pixelPlacement struct {
+	img *PixelImage
+	at  PixelPlacement
+}
+
+func (pp *pixelPlacement) writePlacement(w io.Writer, _ placementKey) {
+	p, at := pp.img, pp.at
+	if !p.uploaded || p.uploadEpoch != p.vx.graphicsEpoch {
+		p.writeUpload(w)
+		p.uploaded = true
+		p.uploadEpoch = p.vx.graphicsEpoch
 	}
-	for i, previous := range p.vx.graphicsNext {
-		if previous.id == p.id && previous.placementID == at.ID {
-			p.vx.graphicsNext[i] = next
-			return
-		}
-	}
-	p.vx.graphicsNext = append(p.vx.graphicsNext, next)
+	_, _ = fmt.Fprintf(w, "\x1b_Ga=p,i=%d,p=%d,x=%d,y=%d,w=%d,h=%d,c=%d,r=%d,z=%d,C=1,q=2\x1b\\",
+		p.id, at.ID, at.SourceX, at.SourceY, at.SourceWidth, at.SourceHeight, at.Columns, at.Rows, at.Z)
+}
+
+func (pp *pixelPlacement) deletePlacement(w io.Writer, _ placementKey) {
+	_, _ = fmt.Fprintf(w, "\x1b_Ga=d,d=i,i=%d,p=%d,q=2\x1b\\", pp.img.id, pp.at.ID)
 }
 
 func (p *PixelImage) writeUpload(w io.Writer) {

@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -139,8 +141,8 @@ type Vaxis struct {
 	screenNext       *screen
 	screenLast       *screen
 	primaryScreen    *primaryScreen
-	graphicsNext     []*placement
-	graphicsLast     []*placement
+	graphicsNext     map[placementKey]placer
+	graphicsLast     map[placementKey]placer
 	mouseShapeNext   MouseShape
 	mouseShapeLast   MouseShape
 	appIDLast        appID
@@ -689,42 +691,29 @@ func (vx *Vaxis) render() {
 		cursor     Style
 	)
 	vx.prepareGraphics()
-outerLast:
 	// Delete any placements we don't have this round
-	for _, p1 := range vx.graphicsLast {
+	for key, p := range vx.graphicsLast {
 		// Delete all previous placements on a refresh
-		if vx.refresh {
-			p1.deleteFn(vx.tw)
+		if _, still := vx.graphicsNext[key]; still && !vx.refresh {
 			continue
 		}
-		for _, p2 := range vx.graphicsNext {
-			if samePlacement(p1, p2) {
-				continue outerLast
-			}
-		}
-		p1.deleteFn(vx.tw)
+		p.deletePlacement(vx.tw, key)
 	}
 	if vx.refresh {
-		vx.graphicsLast = []*placement{}
+		vx.graphicsLast = nil
 	}
 	// draw new placements
-outerNew:
-	for _, p1 := range vx.graphicsNext {
-		for _, p2 := range vx.graphicsLast {
-			if samePlacement(p1, p2) {
-				// don't write existing placements
-				continue outerNew
-			}
+	for key, p := range vx.graphicsNext {
+		if _, drawn := vx.graphicsLast[key]; drawn {
+			// don't write existing placements
+			continue
 		}
-		vx.tw.writeCUP(p1.row+1, p1.col+1)
-		p1.writeTo(vx.tw)
+		vx.tw.writeCUP(key.row+1, key.col+1)
+		p.writePlacement(vx.tw, key)
 	}
-	// Keep a separate slice so replacing a queued placement cannot mutate the
-	// last frame. Placements themselves are immutable snapshots.
-	for i := range vx.graphicsLast {
-		vx.graphicsLast[i] = nil
-	}
-	vx.graphicsLast = append(vx.graphicsLast[:0], vx.graphicsNext...)
+	// Keep a separate map so replacing a queued placement cannot mutate the
+	// last frame.
+	vx.graphicsLast = maps.Clone(vx.graphicsNext)
 
 	if vx.mouseShapeLast != vx.mouseShapeNext {
 		_, _ = vx.tw.WriteString(tparm(mouseShape, stripControls(string(vx.mouseShapeNext))))
@@ -980,14 +969,20 @@ func (vx *Vaxis) prepareGraphics() {
 		// be retransmitted lazily when they next become visible.
 		vx.graphicsEpoch++
 	}
-	for i, p := range vx.graphicsNext {
-		if p.pixelImage != nil && p.generation != p.pixelImage.generation {
-			// Preserve the last frame's snapshot when an already-queued image
-			// is invalidated. Reuploading it removes all terminal placements.
-			next := *p
-			next.generation = p.pixelImage.generation
-			vx.graphicsNext[i] = &next
+	// An invalidated image gets new keys, so the diff deletes its old
+	// placements and places it again. Reuploading it removes all terminal
+	// placements anyway.
+	var stale []placementKey
+	for key, p := range vx.graphicsNext {
+		if pp, ok := p.(*pixelPlacement); ok && key.generation != pp.img.generation {
+			stale = append(stale, key)
 		}
+	}
+	for _, key := range stale {
+		p := vx.graphicsNext[key]
+		delete(vx.graphicsNext, key)
+		key.generation = p.(*pixelPlacement).img.generation
+		vx.graphicsNext[key] = p
 	}
 }
 
@@ -1020,8 +1015,8 @@ func (vx *Vaxis) renderPrimary() {
 		// Erasing text leaves images in place, and appended output scrolls
 		// them with the text. Delete every placement and place them again
 		// after the region is painted.
-		for _, p := range vx.graphicsLast {
-			p.deleteFn(vx.tw)
+		for key, p := range vx.graphicsLast {
+			p.deletePlacement(vx.tw, key)
 		}
 		vx.graphicsLast = nil
 		_, _ = vx.tw.WriteString("\x1B[J")
@@ -1066,15 +1061,15 @@ func (vx *Vaxis) renderPrimary() {
 	_, _ = vx.tw.WriteString(saveCursorSeq)
 	// Place images relative to the saved frame end, which is on the
 	// region's last row.
-	for _, p := range graphics {
+	for _, key := range sortedPlacements(graphics) {
 		_, _ = vx.tw.WriteString(restoreCursorSeq + "\r")
-		if up := vx.screenNext.rows - 1 - p.row; up > 0 {
+		if up := vx.screenNext.rows - 1 - key.row; up > 0 {
 			_, _ = vx.tw.WriteString(tparm("\x1B[%dA", up))
 		}
-		if p.col > 0 {
-			_, _ = vx.tw.WriteString(tparm("\x1B[%dC", p.col))
+		if key.col > 0 {
+			_, _ = vx.tw.WriteString(tparm("\x1B[%dC", key.col))
 		}
-		p.writeTo(vx.tw)
+		graphics[key].writePlacement(vx.tw, key)
 	}
 	if len(graphics) > 0 {
 		_, _ = vx.tw.WriteString(restoreCursorSeq)
@@ -1085,26 +1080,49 @@ func (vx *Vaxis) renderPrimary() {
 // primaryPlacements returns the queued placements the primary-screen renderer
 // can draw: PixelImage placements that start inside the region. Other image
 // types position or erase themselves with absolute coordinates.
-func (vx *Vaxis) primaryPlacements() []*placement {
-	var placements []*placement
-	for _, p := range vx.graphicsNext {
-		if p.pixelImage != nil && p.row < vx.screenNext.rows && p.col < vx.screenNext.cols {
-			placements = append(placements, p)
+func (vx *Vaxis) primaryPlacements() map[placementKey]placer {
+	placements := map[placementKey]placer{}
+	for key, p := range vx.graphicsNext {
+		if _, ok := p.(*pixelPlacement); ok && key.row < vx.screenNext.rows && key.col < vx.screenNext.cols {
+			placements[key] = p
 		}
 	}
 	return placements
 }
 
-func samePlacements(a, b []*placement) bool {
+func samePlacements(a, b map[placementKey]placer) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for i := range a {
-		if !samePlacement(a[i], b[i]) {
+	for key := range a {
+		if _, ok := b[key]; !ok {
 			return false
 		}
 	}
 	return true
+}
+
+// sortedPlacements orders placements top to bottom, left to right, so a
+// frame writes the same bytes every time.
+func sortedPlacements(m map[placementKey]placer) []placementKey {
+	keys := make([]placementKey, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := keys[i], keys[j]
+		if a.row != b.row {
+			return a.row < b.row
+		}
+		if a.col != b.col {
+			return a.col < b.col
+		}
+		if a.id != b.id {
+			return a.id < b.id
+		}
+		return a.pixelID < b.pixelID
+	})
+	return keys
 }
 
 func (vx *Vaxis) primaryRegionChanged() bool {
@@ -2027,8 +2045,8 @@ func (vx *Vaxis) exitPrimaryScreen() {
 		// Placement IDs are reused after Resume and by later programs, so
 		// images do not outlive the region.
 		var del bytes.Buffer
-		for _, p := range vx.graphicsLast {
-			p.deleteFn(&del)
+		for key, p := range vx.graphicsLast {
+			p.deletePlacement(&del, key)
 		}
 		vx.graphicsLast = nil
 		_, _ = vx.tw.WriteControl(del.Bytes())
