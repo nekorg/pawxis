@@ -790,9 +790,15 @@ func (vx *Vaxis) render() {
 		_, _ = vx.tw.WriteString(tparm(mouseShape, stripControls(string(vx.mouseShapeNext))))
 		vx.mouseShapeLast = vx.mouseShapeNext
 	}
+	vx.expandMulticellDamage()
 	for row := 0; row < vx.screenNext.rows; row += 1 {
 		reposition = true
 		nextRow := vx.screenNext.row(row)
+		// lastRow aliases screenLast. claimFootprint and invalidateOwner
+		// write to other rows of the same buffer, which is safe only because
+		// those rows are always strictly below this one and have not been
+		// fetched yet. Caching more than one row slice here breaks that
+		// silently.
 		lastRow := vx.screenLast.row(row)
 		for col := 0; col < len(nextRow); col += 1 {
 			next := nextRow[col]
@@ -801,23 +807,28 @@ func (vx *Vaxis) render() {
 				reposition = true
 				continue
 			}
-			if next == lastRow[col] && !vx.refresh {
+			// A continuation cell belongs to a character drawn at some
+			// other cell. Checked before the unchanged test so it also
+			// holds during a refresh.
+			if next.Size.continuationCell() {
+				lastRow[col] = next
 				reposition = true
-				// Advance the column by the width of this
-				// character
-				skip := vx.advance(next)
-				// skip := advance(next.Content)
-				for i := 1; i < skip+1; i += 1 {
-					if col+i >= len(nextRow) {
-						break
-					}
-					// null out any cells we end up skipping
-					lastRow[col+i] = Cell{}
+				if KittyOnlyBuild || vx.caps.textScale {
+					// The owner drew this cell. Touching it would erase
+					// the whole character.
+					continue
 				}
-				col += skip
+				// Without the scale key the block is a glyph plus
+				// padding, so the covered cells are real cells that have
+				// to be painted. Fall through with the sizing dropped.
+				next.Grapheme, next.Width, next.Size = " ", 1, 0
+			} else if next == lastRow[col] && !vx.refresh {
+				reposition = true
+				col += vx.claimFootprint(next, col, row)
 				continue
+			} else {
+				lastRow[col] = next
 			}
-			lastRow[col] = next
 			if reposition {
 				if (KittyOnlyBuild || vx.caps.osc8) && cursor.Hyperlink != "" {
 					cursor.Hyperlink = ""
@@ -1009,6 +1020,8 @@ func (vx *Vaxis) render() {
 			switch {
 			case next.Width == 0:
 				_, _ = vx.tw.WriteString(" ")
+			case (KittyOnlyBuild || vx.caps.textScale) && next.Size.scaled():
+				vx.tw.writeTextSize(next.Size, next.Width, next.Grapheme)
 			case (KittyOnlyBuild || vx.caps.explicitWidth) && next.Width <= maxExplicitWidth && !isASCII(next.Grapheme):
 				// pin the cell count for anything the terminal might
 				// measure differently than we did. kitty's own spec says
@@ -1017,15 +1030,7 @@ func (vx *Vaxis) render() {
 			default:
 				_, _ = vx.tw.WriteString(next.Grapheme)
 			}
-			skip := vx.advance(next)
-			for i := 1; i < skip+1; i += 1 {
-				if col+i >= len(nextRow) {
-					break
-				}
-				// null out any cells we end up skipping
-				lastRow[col+i] = Cell{}
-			}
-			col += skip
+			col += vx.claimFootprint(next, col, row)
 		}
 	}
 	if (KittyOnlyBuild || vx.caps.osc8) && cursor.Hyperlink != "" {
@@ -2448,16 +2453,96 @@ func (vx *Vaxis) Bell() {
 }
 
 // advance returns the extra amount to advance the column by when rendering
-func (vx *Vaxis) advance(cell Cell) int {
-	if cell.Width == 0 {
-		cell.Width = vx.characterWidth(cell.Grapheme)
+// claimFootprint settles every screenLast cell a character covers other than
+// its own, by mirroring what was staged there, and returns how many extra
+// columns the cursor moved for the row loop to skip.
+//
+// Mirroring rather than zeroing matters. For a plain wide grapheme the staged
+// covered cell is empty, so this is the same nulling as before and a later
+// independent write there still compares unequal. For a multicell character
+// the staged covered cells are continuation markers, and zeroing them would
+// leave them permanently different from what is staged: the damage pass would
+// then invalidate the owner every single frame, which is the flicker.
+//
+// It takes the screen rather than a row slice because a multicell character's
+// footprint crosses rows. Getting that wrong is the worst bug in this design:
+// the covered cells below would compare unequal every frame, be written every
+// frame, and every write to a covered cell erases the character, so a scale-2
+// glyph flickers itself out of existence while burning a full repaint.
+func (vx *Vaxis) claimFootprint(cell Cell, col int, row int) (skip int) {
+	measured := cell.Width
+	if measured == 0 {
+		measured = vx.characterWidth(cell.Grapheme)
 	}
-	// TODO: use max(cell.Width-1, 0) when >go1.19
-	w := cell.Width - 1
-	if w < 0 {
-		return 0
+	cols, rows := cell.Size.Cells(measured)
+	if cols < 1 {
+		cols = 1
 	}
-	return w
+	if rows < 1 {
+		rows = 1
+	}
+	for dy := 0; dy < rows; dy++ {
+		for dx := 0; dx < cols; dx++ {
+			if dx == 0 && dy == 0 {
+				continue
+			}
+			c, r := col+dx, row+dy
+			if c >= vx.screenLast.cols || r >= vx.screenLast.rows {
+				continue
+			}
+			var settled Cell
+			if c < vx.screenNext.cols && r < vx.screenNext.rows {
+				if staged := vx.screenNext.cell(c, r); staged.Size.continuationCell() {
+					settled = staged
+				}
+			}
+			vx.screenLast.setCellDirect(c, r, settled)
+		}
+	}
+	return cols - 1
+}
+
+// expandMulticellDamage widens this frame's damage so no multicell character
+// is ever half drawn.
+//
+// A multicell character is written once, at its top left cell, and covers
+// cells the row loop never reaches on its own. Its owner is always at or above
+// and at or left, so by the time the top-down row loop sees a damaged covered
+// cell the owner is already behind it: row-by-row diffing cannot repair one
+// in band. Widen the damage up front instead.
+//
+// Doing it for the last screen as well as the next is what removes a departing
+// multicell character: zeroing the stale owner makes the row loop write a
+// space there, and the terminal erases the whole block.
+func (vx *Vaxis) expandMulticellDamage() {
+	if !vx.screenNext.multicell && !vx.screenLast.multicell {
+		return
+	}
+	for row := 0; row < vx.screenNext.rows; row++ {
+		next := vx.screenNext.row(row)
+		last := vx.screenLast.row(row)
+		for col := 0; col < len(next) && col < len(last); col++ {
+			if next[col] == last[col] {
+				continue
+			}
+			vx.invalidateOwner(next[col], col, row)
+			vx.invalidateOwner(last[col], col, row)
+		}
+	}
+}
+
+// invalidateOwner zeroes the screenLast entry of the multicell character
+// covering col,row, so the row loop finds it damaged and re-emits it whole.
+func (vx *Vaxis) invalidateOwner(c Cell, col int, row int) {
+	dx, dy, ok := c.Size.continuation()
+	if !ok {
+		return
+	}
+	oc, or := col-dx, row-dy
+	if oc < 0 || or < 0 || oc >= vx.screenLast.cols || or >= vx.screenLast.rows {
+		return
+	}
+	vx.screenLast.setCellDirect(oc, or, Cell{})
 }
 
 // RenderedWidth returns the rendered width of the provided string. The result
