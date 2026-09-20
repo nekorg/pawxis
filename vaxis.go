@@ -2555,6 +2555,9 @@ func (vx *Vaxis) invalidateOwner(c Cell, col int, row int) {
 // This call can be expensive, callers should consider caching the result for
 // strings or characters which will need to be measured frequently
 func (vx *Vaxis) RenderedWidth(s string) int {
+	if n, ok := asciiWidth(s); ok {
+		return n
+	}
 	if KittyOnlyBuild || vx.caps.unicodeCore || vx.caps.explicitWidth {
 		return gwidth(s, unicodeStd)
 	}
@@ -2565,11 +2568,28 @@ func (vx *Vaxis) RenderedWidth(s string) int {
 	return gwidth(s, wcwidth)
 }
 
+// asciiWidth is the width of a string that is nothing but printable ascii,
+// which is one cell per byte under every width method there is and needs
+// neither a table nor the cache in front of it. Most of what a frame prints
+// takes this path, and the map lookup it skips was the most expensive single
+// thing in a render.
+func asciiWidth(s string) (int, bool) {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] >= 0x7f {
+			return 0, false
+		}
+	}
+	return len(s), true
+}
+
 // characterWidth measures the width of a grapheme cluster, caching the result .
 // We only ever call this with characters, making it highly cacheable since
 // there is likely to only ever be a finite set of characters in the lifetime of
 // an application
 func (vx *Vaxis) characterWidth(s string) int {
+	if n, ok := asciiWidth(s); ok {
+		return n
+	}
 	w, ok := vx.charCache[s]
 	if ok {
 		return w
