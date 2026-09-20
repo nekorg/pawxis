@@ -73,7 +73,7 @@ func (p *PixelImage) Draw(at PixelPlacement) {
 	}
 	p.vx.place(placementKey{
 		col: at.Column, row: at.Row, id: p.id, w: at.Columns, h: at.Rows,
-		pixelID: at.ID, variant: variant, generation: p.generation,
+		z: int32(at.Z), pixelID: at.ID, variant: variant, generation: p.generation,
 	}, &pixelPlacement{img: p, at: at})
 }
 

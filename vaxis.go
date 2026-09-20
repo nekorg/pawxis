@@ -753,7 +753,12 @@ func (vx *Vaxis) render() {
 		cursor     Style
 	)
 	vx.prepareGraphics()
-	// Delete any placements we don't have this round
+	// Delete any placements we don't have this round.
+	//
+	// This loop must finish before the place loop below starts. A placement
+	// that only changed its z index keeps the same kitty placement id, so the
+	// two loops are a delete followed by a place of the same id; fusing them
+	// would make a z change into a disappearance.
 	for key, p := range vx.graphicsLast {
 		// Delete all previous placements on a refresh
 		if _, still := vx.graphicsNext[key]; still && !vx.refresh {

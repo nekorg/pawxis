@@ -125,6 +125,7 @@ type KittyImage struct {
 	reqPH    int
 	xOff     int // placement offset within the first cell, pixels
 	yOff     int
+	z        int32 // kitty z index; negative draws under the terminal's text
 	cellPixW int
 	cellPixH int
 	uploaded int32
@@ -193,6 +194,7 @@ func (k *KittyImage) Draw(win Window) {
 		h:    k.h,
 		xOff: k.xOff,
 		yOff: k.yOff,
+		z:    k.z,
 	}, k)
 }
 
@@ -236,6 +238,10 @@ func appendPlacement(b []byte, id uint64, p placementKey) []byte {
 	if p.yOff > 0 {
 		b = append(b, ",Y="...)
 		b = strconv.AppendInt(b, int64(p.yOff), 10)
+	}
+	if p.z != 0 {
+		b = append(b, ",z="...)
+		b = strconv.AppendInt(b, int64(p.z), 10)
 	}
 	return append(b, "\x1B\\"...)
 }
@@ -309,6 +315,16 @@ func (k *KittyImage) SetOffset(x int, y int) {
 	}
 	k.xOff = x
 	k.yOff = y
+}
+
+// SetZIndex sets the kitty z index for placements made after it. A negative z
+// draws the image under the terminal's text, which is what lets an application
+// paint chrome behind real cells; below -1073741824 it goes under the cell
+// background too. The default, 0, draws over text.
+//
+// Takes effect on the next Draw.
+func (k *KittyImage) SetZIndex(z int32) {
+	k.z = z
 }
 
 // PixelSize returns the dimensions of the encoded image in pixels.
@@ -651,6 +667,10 @@ type placementKey struct {
 	h    int
 	xOff int
 	yOff int
+	// z is part of the key because the frame diff skips a placement whose key
+	// is already placed. A z that changed without the key changing would never
+	// reach the terminal.
+	z int32
 	// pixelID is a PixelImage's own placement id; zero means the id is
 	// packed from the cell. variant and generation make a PixelImage
 	// placement that changed its rectangle, or was invalidated, a different

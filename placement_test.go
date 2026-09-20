@@ -39,3 +39,49 @@ func TestAppendDeletePlacement(t *testing.T) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
+
+func TestAppendPlacementCarriesTheZIndex(t *testing.T) {
+	got := string(appendPlacement(nil, 9, placementKey{col: 3, row: 4, z: -1}))
+	want := "\x1B_Ga=p,i=9,p=196612,C=1,q=2,z=-1\x1B\\"
+	if got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+func TestZIndexIsPartOfThePlacementKey(t *testing.T) {
+	// The frame diff skips a placement whose key is already placed. If z were
+	// not in the key, moving an image under the text would be a no-op on the
+	// wire and the image would stay on top.
+	over := placementKey{col: 1, row: 2, id: 3, w: 4, h: 5}
+	under := over
+	under.z = -1
+	if over == under {
+		t.Fatal("two placements differing only in z compare equal")
+	}
+	seen := map[placementKey]bool{over: true}
+	if seen[under] {
+		t.Error("a z change does not miss the placement map, so it never reaches the terminal")
+	}
+}
+
+func TestZIndexSurvivesFromTheImageToTheKey(t *testing.T) {
+	k := &KittyImage{id: 3}
+	k.SetZIndex(-1)
+	if k.z != -1 {
+		t.Fatalf("z = %d, want -1", k.z)
+	}
+	// Two placements of the same image at the same cell differ by z alone,
+	// which is the case Draw has to carry through.
+	if got := string(appendPlacement(nil, k.id, placementKey{id: k.id, z: k.z})); !contains(got, ",z=-1") {
+		t.Errorf("placement %q lost the z index", got)
+	}
+}
+
+func contains(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}

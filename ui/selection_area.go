@@ -531,14 +531,14 @@ func (r *renderSelectionArea) selectAllEndpoints() (selectionEndpoint, selection
 		return selectionEndpoint{}, selectionEndpoint{}, false
 	}
 	return selectionEndpoint{
-			Selectable: items[0].Selectable,
-			Offset:     items[0].Offset,
-			Position:   items[0].Selectable.StartPosition(),
-		}, selectionEndpoint{
-			Selectable: items[len(items)-1].Selectable,
-			Offset:     items[len(items)-1].Offset,
-			Position:   items[len(items)-1].Selectable.EndPosition(),
-		}, true
+		Selectable: items[0].Selectable,
+		Offset:     items[0].Offset,
+		Position:   items[0].Selectable.StartPosition(),
+	}, selectionEndpoint{
+		Selectable: items[len(items)-1].Selectable,
+		Offset:     items[len(items)-1].Offset,
+		Position:   items[len(items)-1].Selectable.EndPosition(),
+	}, true
 }
 
 func (r *renderSelectionArea) selectables() []selectionItem {
