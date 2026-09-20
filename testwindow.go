@@ -10,11 +10,22 @@ import "sort"
 // Not a terminal. [Vaxis.Render] and anything else that writes escapes will
 // not work on it.
 func NewOffscreenWindow(cols int, rows int) Window {
+	return NewOffscreenWindowPixels(cols, rows, 0, 0)
+}
+
+// NewOffscreenWindowPixels is an offscreen window that also knows how many
+// pixels a cell is, which is what anything drawing in pixels rather than in
+// cells measures off. Without it such a surface has nothing to size itself
+// against and draws nothing, so a test of one has to say.
+func NewOffscreenWindowPixels(cols int, rows int, cellW int, cellH int) Window {
 	vx := &Vaxis{
 		screenNext: newScreen(),
 		screenLast: newScreen(),
 		charCache:  make(map[string]int),
-		winSize:    Resize{Cols: cols, Rows: rows},
+		winSize: Resize{
+			Cols: cols, Rows: rows,
+			XPixel: cols * cellW, YPixel: rows * cellH,
+		},
 	}
 	vx.screenNext.resize(cols, rows)
 	vx.screenLast.resize(cols, rows)
