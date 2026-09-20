@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"strconv"
 	"sync/atomic"
 
 	"go.rockorager.dev/vaxis/log"
@@ -210,15 +211,42 @@ func (k *KittyImage) writePlacement(w io.Writer, p placementKey) {
 		}
 		atomicStore(&k.uploaded, true)
 	}
-	if p.xOff > 0 || p.yOff > 0 {
-		_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1,q=2,X=%d,Y=%d\x1B\\", k.id, p.pid(), p.xOff, p.yOff)
-		return
-	}
-	_, _ = fmt.Fprintf(w, "\x1B_Ga=p,i=%d,p=%d,C=1,q=2\x1B\\", k.id, p.pid())
+	buf := [64]byte{}
+	_, _ = w.Write(appendPlacement(buf[:0], k.id, p))
 }
 
 func (k *KittyImage) deletePlacement(w io.Writer, p placementKey) {
-	_, _ = fmt.Fprintf(w, "\x1B_Ga=d,d=i,i=%d,p=%d,q=2\x1B\\", k.id, p.pid())
+	buf := [48]byte{}
+	_, _ = w.Write(appendDeletePlacement(buf[:0], k.id, p))
+}
+
+// appendPlacement builds a placement command. Built by hand rather than with
+// fmt because it runs for every placement on every frame, and each optional
+// key would otherwise double the number of format strings.
+func appendPlacement(b []byte, id uint64, p placementKey) []byte {
+	b = append(b, "\x1B_Ga=p,i="...)
+	b = strconv.AppendUint(b, id, 10)
+	b = append(b, ",p="...)
+	b = strconv.AppendUint(b, uint64(p.pid()), 10)
+	b = append(b, ",C=1,q=2"...)
+	if p.xOff > 0 {
+		b = append(b, ",X="...)
+		b = strconv.AppendInt(b, int64(p.xOff), 10)
+	}
+	if p.yOff > 0 {
+		b = append(b, ",Y="...)
+		b = strconv.AppendInt(b, int64(p.yOff), 10)
+	}
+	return append(b, "\x1B\\"...)
+}
+
+func appendDeletePlacement(b []byte, id uint64, p placementKey) []byte {
+	b = append(b, "\x1B_Ga=d,d=i,i="...)
+	b = strconv.AppendUint(b, id, 10)
+	b = append(b, ",p="...)
+	b = strconv.AppendUint(b, uint64(p.pid()), 10)
+	b = append(b, ",q=2"...)
+	return append(b, "\x1B\\"...)
 }
 
 // Destroy deletes this image from memory
