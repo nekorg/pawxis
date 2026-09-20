@@ -141,3 +141,19 @@ func TestASourceRectangleClaimsOnlyTheCellsItCovers(t *testing.T) {
 	}
 	t.Fatal("nothing was placed")
 }
+
+func TestACellOutsideTheScreenIsNotAPanic(t *testing.T) {
+	// The pointer is reported in the size the terminal had when it moved, and
+	// the terminal may have been resized since. Asking about a cell that is no
+	// longer there has to answer, not abort.
+	win := NewOffscreenWindow(10, 4)
+	for _, at := range [][2]int{{-1, 0}, {0, -1}, {10, 0}, {0, 4}, {99, 99}} {
+		if got := win.Vx.Cell(at[0], at[1]); got != (Cell{}) {
+			t.Errorf("cell at %d,%d = %#v, want the zero cell", at[0], at[1], got)
+		}
+	}
+	win.Vx.Window().SetCell(2, 1, Cell{Character: Character{Grapheme: "x", Width: 1}})
+	if got := win.Vx.Cell(2, 1).Grapheme; got != "x" {
+		t.Errorf("cell inside the screen = %q, want %q", got, "x")
+	}
+}

@@ -152,8 +152,17 @@ func (s FrameSnapshot) Placements() []PlacementSnapshot {
 
 // Cell returns the cell staged at col,row, for reading back what a layout drew
 // into an offscreen window.
+//
+// A cell outside the screen is the zero cell rather than a panic. Callers ask
+// this about wherever the pointer is, and a pointer position outlives the size
+// it was reported in: a resize between the event and the frame is ordinary,
+// and taking the application down over it is not.
 func (vx *Vaxis) Cell(col int, row int) Cell {
 	vx.mu.Lock()
 	defer vx.mu.Unlock()
+	cols, rows := vx.screenNext.size()
+	if col < 0 || row < 0 || col >= cols || row >= rows {
+		return Cell{}
+	}
 	return vx.screenNext.cell(col, row)
 }
