@@ -157,3 +157,22 @@ func TestACellOutsideTheScreenIsNotAPanic(t *testing.T) {
 		t.Errorf("cell inside the screen = %q, want %q", got, "x")
 	}
 }
+
+func TestDroppingGraphicsForgetsWhatWasPlaced(t *testing.T) {
+	vx := &Vaxis{screenNext: newScreen(), screenLast: newScreen(), winSize: Resize{Cols: 20, Rows: 4}}
+	vx.screenNext.resize(20, 4)
+	vx.screenLast.resize(20, 4)
+	img := &KittyImage{vx: vx, id: 3, w: 2, h: 1, pw: 20, ph: 20, cellPixW: 10, cellPixH: 20}
+	img.Draw(vx.Window())
+	vx.graphicsLast = vx.graphicsNext
+	vx.graphicsNext = map[placementKey]placer{}
+
+	vx.DropGraphics()
+
+	if len(vx.graphicsLast) != 0 {
+		t.Errorf("still holding %d placements after dropping them", len(vx.graphicsLast))
+	}
+	if !vx.refresh {
+		t.Error("dropping every placement did not ask for a full render")
+	}
+}

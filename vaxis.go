@@ -741,6 +741,28 @@ func (vx *Vaxis) renderSuppressed() bool {
 	return vx.visibility.known && !vx.visibility.potentiallyVisible
 }
 
+// DropGraphics tells the terminal to forget every placement on the screen, and
+// forgets what was placed, so the next render puts all of it back.
+//
+// For the moments when what the terminal is holding has stopped being what the
+// application meant. A terminal anchors a placement to a cell and keeps the
+// image at the pixel size it arrived in, so a font size change leaves every
+// one of them at the wrong size in a place nobody chose; and a placement
+// outlives the process that made it, so whatever was on the screen before this
+// one started is still there. Neither is visible from inside the frame diff,
+// which only knows what this process placed.
+//
+// The image data is kept, so an image that is still the right size is placed
+// again without being uploaded again.
+func (vx *Vaxis) DropGraphics() {
+	vx.mu.Lock()
+	vx.graphicsLast = nil
+	vx.graphicsNext = map[placementKey]placer{}
+	vx.refresh = true
+	vx.mu.Unlock()
+	vx.writeControlString("\x1B_Ga=d,d=a,q=2\x1B\\")
+}
+
 // Refresh forces a full render of the entire screen. Traditionally, this should
 // be bound to Ctrl+l
 func (vx *Vaxis) Refresh() {
