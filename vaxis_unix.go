@@ -3,7 +3,6 @@
 package vaxis
 
 import (
-	"fmt"
 	"os/signal"
 	"syscall"
 	"time"
@@ -13,15 +12,19 @@ import (
 )
 
 func (vx *Vaxis) setupSignals() {
-	vx.mu.Lock()
-	inBandResize := vx.caps.inBandResize
-	vx.mu.Unlock()
-	if !inBandResize {
-		signal.Notify(
-			vx.chSigWinSz,
-			syscall.SIGWINCH,
-		)
-	}
+	// SIGWINCH as well as the in-band report, never instead of it.
+	//
+	// Mode 2048 is the terminal promising to say when the grid changes, and a
+	// terminal that only remembers on a window resize leaves the application
+	// laid out for a grid that is gone: ghostty does exactly that when the
+	// font size changes under a window that stands still, and everything is in
+	// the wrong place until the window is resized. The kernel does not forget.
+	// A resize that arrives twice is a resize that is applied once, because
+	// detectResize compares before it posts.
+	signal.Notify(
+		vx.chSigWinSz,
+		syscall.SIGWINCH,
+	)
 	signal.Notify(
 		vx.chSigKill,
 		// kill signals
@@ -65,7 +68,11 @@ func (vx *Vaxis) reportWinsize() (Resize, error) {
 		for !chars || !pixels {
 			select {
 			case <-deadline.C:
-				return Resize{}, fmt.Errorf("screen size request deadline exceeded")
+				// The terminal said it would answer and did not. The kernel
+				// knows the answer anyway, and a size that is late is worth
+				// less than a size that is right.
+				log.Debug("screen size request deadline exceeded, asking the kernel")
+				return vx.winsizeFromKernel()
 			case report := <-vx.chSizeReport:
 				if report.chars {
 					size.Cols = report.size.Cols
@@ -81,6 +88,12 @@ func (vx *Vaxis) reportWinsize() (Resize, error) {
 		}
 		return size, nil
 	}
+	return vx.winsizeFromKernel()
+}
+
+// winsizeFromKernel asks the tty how big it is, which is the answer that does
+// not depend on the terminal choosing to say.
+func (vx *Vaxis) winsizeFromKernel() (Resize, error) {
 	log.Trace("requesting screen size from ioctl")
 	ws, err := unix.IoctlGetWinsize(int(vx.tty.Fd()), unix.TIOCGWINSZ)
 	if err != nil {
