@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/signal"
 	"sort"
@@ -782,9 +781,16 @@ func (vx *Vaxis) render() {
 		vx.tw.writeCUP(key.row+1, key.col+1)
 		p.writePlacement(vx.tw, key)
 	}
-	// Keep a separate map so replacing a queued placement cannot mutate the
-	// last frame.
-	vx.graphicsLast = maps.Clone(vx.graphicsNext)
+	// Save this frame as the last frame, and stage the next one in a fresh
+	// map. Handing the same map to both makes graphicsLast an alias of
+	// graphicsNext, and a diff against yourself never finds anything: after
+	// one render no placement is ever emitted or deleted again.
+	//
+	// What has been hiding that is [Window.Clear], which replaces the staging
+	// map as a side effect, so an application that clears every frame never
+	// sees it and one that does not loses its graphics.
+	vx.graphicsLast = vx.graphicsNext
+	vx.graphicsNext = make(map[placementKey]placer, len(vx.graphicsNext))
 
 	if vx.mouseShapeLast != vx.mouseShapeNext {
 		_, _ = vx.tw.WriteString(tparm(mouseShape, stripControls(string(vx.mouseShapeNext))))

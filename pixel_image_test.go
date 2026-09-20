@@ -218,6 +218,7 @@ func TestPixelImageReturnsAfterOffscreenRefresh(t *testing.T) {
 		t.Fatalf("returning image was not uploaded and placed: %q", got)
 	}
 	out.Reset()
+	img.Draw(placementForTest())
 	vx.Render()
 	if got := out.String(); strings.Contains(got, "\x1b_G") {
 		t.Fatalf("unchanged image emitted graphics after recovery: %q", got)
@@ -236,14 +237,20 @@ func TestPixelImageInvalidateRetainedPlacements(t *testing.T) {
 			img.Draw(a)
 			vx.Render()
 			img.Invalidate()
-			placements := 1
+			drawn := []PixelPlacement{a}
 			if addPlacement {
 				b := a
 				b.ID++
 				b.Column = 1
-				img.Draw(b)
-				placements++
+				drawn = append(drawn, b)
 			}
+			placements := len(drawn)
+			draw := func() {
+				for _, at := range drawn {
+					img.Draw(at)
+				}
+			}
+			draw()
 			out.Reset()
 			vx.Render()
 			got := out.String()
@@ -253,6 +260,7 @@ func TestPixelImageInvalidateRetainedPlacements(t *testing.T) {
 			if strings.Index(got, "a=t") > strings.Index(got, "a=p") {
 				t.Fatalf("placement precedes upload: %q", got)
 			}
+			draw()
 			out.Reset()
 			vx.Render()
 			if got := out.String(); strings.Contains(got, "\x1b_G") {
@@ -315,6 +323,8 @@ func TestPixelImageRefreshUploadsOnceForMultiplePlacements(t *testing.T) {
 	img.Draw(b)
 	vx.Render()
 	out.Reset()
+	img.Draw(a)
+	img.Draw(b)
 	vx.Refresh()
 	got := out.String()
 	if strings.Count(got, "a=t") != 1 || strings.Count(got, "a=p") != 2 ||
@@ -393,16 +403,18 @@ func TestPixelPlacementIDsAreScopedToImage(t *testing.T) {
 		t.Fatalf("same placement ID did not render both images: %q", got)
 	}
 	out.Reset()
+	first.Draw(a)
+	second.Draw(a)
 	first.Invalidate()
 	first.Destroy()
 	first.Destroy()
+	if first.png != nil || len(vx.graphicsNext) != 1 {
+		t.Fatal("destroy did not release pixels and remove only its own placement")
+	}
 	vx.Render()
 	got = out.String()
 	if strings.Count(got, "a=d,d=I,i=1,") != 1 || strings.Contains(got, "a=t") ||
 		strings.Contains(got, "a=p") || strings.Contains(got, "a=d,d=i,i=2,") {
 		t.Fatalf("destroy redrew an image or removed its sibling: %q", got)
-	}
-	if first.png != nil || len(vx.graphicsNext) != 1 {
-		t.Fatal("destroy did not release pixels and remove only its own placement")
 	}
 }

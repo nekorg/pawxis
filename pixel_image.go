@@ -54,6 +54,8 @@ func (vx *Vaxis) NewPixelImage(width int, height int, rgba []byte) (*PixelImage,
 }
 
 // Draw queues an exact placement. Invalid protocol rectangles panic.
+// placements last one frame: whatever is not drawn again before the next
+// Render gets deleted.
 func (p *PixelImage) Draw(at PixelPlacement) {
 	if p == nil || p.destroyed {
 		panic("vaxis: draw destroyed pixel image")
