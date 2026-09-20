@@ -56,37 +56,54 @@ func (vx *Vaxis) reportWinsize() (Resize, error) {
 		default:
 		}
 	}
+	// The kernel before the terminal. A terminal sets the pty's window size
+	// when it resizes and the kernel has held it ever since: that answer is
+	// free, cannot be late, and cannot be stale. Asking the terminal instead
+	// is a round trip whose answer some terminals compute from a state they
+	// have not finished changing, which lands the application in a layout for
+	// a grid that is gone.
+	//
+	// The one thing the kernel can be short of is pixels: a multiplexer
+	// passes cells through and reports no pixel size at all. That is what the
+	// terminal's own answer is for.
+	size, err := vx.winsizeFromKernel()
+	if err == nil && (size.XPixel > 0 && size.YPixel > 0) {
+		return size, nil
+	}
 	if xtwinops && reportSizeChars && reportSizePixels {
 		log.Trace("requesting screen size from terminal")
 		vx.drainSizeReports()
 		vx.writeControlString(textAreaSize)
 		deadline := time.NewTimer(100 * time.Millisecond)
 		defer deadline.Stop()
-		size := Resize{}
+		asked := Resize{}
 		chars := false
 		pixels := false
 		for !chars || !pixels {
 			select {
 			case <-deadline.C:
-				// The terminal said it would answer and did not. The kernel
-				// knows the answer anyway, and a size that is late is worth
-				// less than a size that is right.
-				log.Debug("screen size request deadline exceeded, asking the kernel")
-				return vx.winsizeFromKernel()
+				// The terminal said it would answer and did not.
+				log.Debug("screen size request deadline exceeded, keeping the kernel's answer")
+				return size, err
 			case report := <-vx.chSizeReport:
 				if report.chars {
-					size.Cols = report.size.Cols
-					size.Rows = report.size.Rows
+					asked.Cols = report.size.Cols
+					asked.Rows = report.size.Rows
 					chars = true
 				}
 				if report.pixels {
-					size.XPixel = report.size.XPixel
-					size.YPixel = report.size.YPixel
+					asked.XPixel = report.size.XPixel
+					asked.YPixel = report.size.YPixel
 					pixels = true
 				}
 			}
 		}
-		return size, nil
+		// Cells from the kernel where it has them, because that is the half
+		// an application lays out with.
+		if err == nil && size.Cols > 0 && size.Rows > 0 {
+			asked.Cols, asked.Rows = size.Cols, size.Rows
+		}
+		return asked, nil
 	}
 	return vx.winsizeFromKernel()
 }
