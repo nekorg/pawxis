@@ -86,6 +86,13 @@ func (vx *Vaxis) removeImagePlacement(id uint64) {
 	}
 }
 
+// BeginGraphicsFrame clears placements staged by the previous frame. Call it
+// before drawing a frame when rendering can be suppressed by visibility
+// reports.
+func (vx *Vaxis) BeginGraphicsFrame() {
+	vx.graphicsNext = map[placementKey]placer{}
+}
+
 // place stages a placement for the next frame.
 func (vx *Vaxis) place(key placementKey, p placer) {
 	if vx.graphicsNext == nil {

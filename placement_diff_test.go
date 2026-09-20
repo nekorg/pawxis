@@ -81,3 +81,26 @@ func TestAnUnchangedPlacementIsNotWrittenTwice(t *testing.T) {
 		t.Fatalf("unchanged placement was rewritten: %q", got)
 	}
 }
+
+func TestBeginGraphicsFrameDropsPlacementsFromSuppressedFrame(t *testing.T) {
+	var out bytes.Buffer
+	vx := newWriterTestVaxis(&out)
+	vx.visibility = visibilityState{known: true, potentiallyVisible: false}
+
+	vx.BeginGraphicsFrame()
+	vx.place(placementKey{col: 0, row: 0, id: 7, w: 1, h: 1}, &fakePlacer{tag: "old"})
+	vx.Render()
+
+	vx.BeginGraphicsFrame()
+	vx.place(placementKey{col: 1, row: 0, id: 8, w: 1, h: 1}, &fakePlacer{tag: "current"})
+	vx.Render()
+
+	vx.setVisibility(true)
+	vx.Render()
+	if _, err := vx.tw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); strings.Contains(got, "<place old>") || !strings.Contains(got, "<place current>") {
+		t.Fatalf("visible frame placed stale graphics: %q", got)
+	}
+}
