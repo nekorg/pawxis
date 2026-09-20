@@ -289,11 +289,41 @@ func (win Window) ShowCursor(col int, row int, style CursorStyle) {
 }
 
 // Fill completely fills the Window with the provided cell
+// Fill writes cell to every cell of the window.
+//
+// Resolved twice rather than per cell: both corners go through the same
+// ancestors, so clamping them clamps the rectangle between them, and the rest
+// is a row at a time into the buffer. Fill is how a pane paints its ground,
+// which is most of the cells written in a frame.
 func (win Window) Fill(cell Cell) {
 	cols, rows := win.Size()
-	for row := 0; row < rows; row += 1 {
-		for col := 0; col < cols; col += 1 {
-			win.SetCell(col, row, cell)
+	if cols <= 0 || rows <= 0 {
+		return
+	}
+	vx, col0, row0, ok := win.resolve(0, 0)
+	if !ok {
+		return
+	}
+	_, colN, rowN, ok := win.resolve(cols-1, rows-1)
+	if !ok {
+		// An ancestor cuts this window short somewhere the two corners do not
+		// agree about. Rare, and not worth a second clamping rule.
+		for row := 0; row < rows; row += 1 {
+			for col := 0; col < cols; col += 1 {
+				win.SetCell(col, row, cell)
+			}
+		}
+		return
+	}
+
+	// Sizing is set with [Window.SetMulticell] and nowhere else.
+	cell.Size = 0
+	s := vx.screenNext
+	width := colN - col0 + 1
+	for row := row0; row <= rowN; row += 1 {
+		line := s.buf[s.index(col0, row):][:width]
+		for i := range line {
+			line[i] = cell
 		}
 	}
 }
