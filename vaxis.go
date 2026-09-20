@@ -39,9 +39,12 @@ type capabilities struct {
 	osc176             bool
 	inBandResize       bool
 	explicitWidth      bool
-	sgrPixels          bool
-	programStatus      bool
-	shmGraphics        bool
+	// textScale is the OSC 66 s key. It implies explicitWidth: every site
+	// that writes one has to write the other or the pair goes incoherent.
+	textScale     bool
+	sgrPixels     bool
+	programStatus bool
+	shmGraphics   bool
 }
 
 type cursorState struct {
@@ -511,6 +514,7 @@ func (vx *Vaxis) assumeKitty(opts Options) {
 	vx.caps.synchronizedUpdate = true
 	vx.caps.unicodeCore = true
 	vx.caps.explicitWidth = true
+	vx.caps.textScale = true
 	vx.caps.colorThemeUpdates = true
 	vx.caps.inBandResize = true
 	vx.caps.osc4 = true
@@ -1958,16 +1962,39 @@ func (vx *Vaxis) sendQueries() {
 		_, _ = vx.tw.WriteControlString(shmQuery(name))
 	}
 
-	// Explicit width query
+	// OSC 66 text sizing. Detection is a cursor advance, not a reply: write
+	// one space asking for a known width and see where the cursor ended up.
+	//
+	// w=2 rather than w=1 because w=1 is a weak discriminator. A terminal
+	// that does not know the sequence prints the payload space and also lands
+	// on column 1; asking for two cells tells the two apart.
+	//
+	// The scale probe only runs if the width probe landed, because a terminal
+	// can have the width key without the scale key (ghostty does today), and
+	// one that has neither then pays one timeout instead of two.
 	vx.tw.writeControlCUP(1, 1)
-	vx.tw.writeControlExplicitWidth(1, " ")
-	_, col := vx.CursorPosition()
-	if col == 1 {
+	vx.tw.writeControlExplicitWidth(2, " ")
+	if _, col := vx.CursorPosition(); col == 2 {
 		log.Debug("[capability] explicit width supported")
 		vx.mu.Lock()
 		vx.caps.explicitWidth = true
 		vx.mu.Unlock()
+
+		// s with no w: a terminal honouring only the width key advances by
+		// the measured width of a space, one cell. One honouring the scale
+		// key advances by scale times that.
+		vx.tw.writeControlCUP(1, 1)
+		vx.tw.writeControlTextScale(2, " ")
+		if _, col := vx.CursorPosition(); col == 2 {
+			log.Debug("[capability] text scaling supported")
+			vx.mu.Lock()
+			vx.caps.textScale = true
+			vx.mu.Unlock()
+		}
 	}
+	// A scaled space may have painted two rows; clear rather than leave it.
+	vx.tw.writeControlCUP(1, 1)
+	_, _ = vx.tw.WriteControlString("\x1b[2J")
 
 	// Query some terminfo capabilities
 	// Just another way to see if we have RGB support
@@ -2578,6 +2605,18 @@ func (vx *Vaxis) CanExplicitWidth() bool {
 	vx.mu.Lock()
 	defer vx.mu.Unlock()
 	return vx.caps.explicitWidth
+}
+
+// CanTextScale reports whether the terminal honours the OSC 66 scale key.
+//
+// When it does not, vaxis still reserves the cells a scaled grapheme claims
+// and paints them, so nothing shifts; the glyph is simply drawn at its natural
+// size in the top left of the block. Callers only need this when a reserved
+// block would be silly rather than merely plain.
+func (vx *Vaxis) CanTextScale() bool {
+	vx.mu.Lock()
+	defer vx.mu.Unlock()
+	return vx.caps.textScale
 }
 
 func (vx *Vaxis) CanInBandResize() bool {

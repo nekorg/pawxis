@@ -181,6 +181,63 @@ func (w *writer) writeControlExplicitWidth(width int, grapheme string) {
 	_, _ = w.WriteControl(buf.Bytes())
 }
 
+// writeControlTextScale writes an OSC 66 carrying only the scale key, for the
+// capability probe.
+func (w *writer) writeControlTextScale(scale int, grapheme string) {
+	buf := bytes.NewBuffer(make([]byte, 0, 16+len(grapheme)))
+	buf.WriteString("\x1b]66;s=")
+	tmp := [24]byte{}
+	buf.Write(strconv.AppendInt(tmp[:0], int64(scale), 10))
+	buf.WriteByte(';')
+	buf.WriteString(grapheme)
+	buf.WriteString("\x1b\\")
+	_, _ = w.WriteControl(buf.Bytes())
+}
+
+// writeTextSize writes a multicell character: OSC 66, colon separated
+// metadata, the grapheme, ST.
+//
+// w is always explicit, even when the caller left it at zero, because the
+// render loop advances the cursor by scale*width and a width only the terminal
+// knows makes that unknowable.
+//
+// One grapheme per sequence, so the protocol's 4096 byte payload cap is not
+// reachable and nothing here needs to chunk.
+func (w *writer) writeTextSize(size TextSize, measured int, grapheme string) {
+	width := size.Width()
+	if width == 0 {
+		width = measured
+	}
+	if width < 1 {
+		width = 1
+	}
+
+	buf := bytes.NewBuffer(make([]byte, 0, 40+len(grapheme)))
+	tmp := [24]byte{}
+	buf.WriteString("\x1b]66;s=")
+	buf.Write(strconv.AppendInt(tmp[:0], int64(size.Scale()), 10))
+	buf.WriteString(":w=")
+	buf.Write(strconv.AppendInt(tmp[:0], int64(width), 10))
+	if num, den := size.Fractional(); num > 0 && den > num {
+		buf.WriteString(":n=")
+		buf.Write(strconv.AppendInt(tmp[:0], int64(num), 10))
+		buf.WriteString(":d=")
+		buf.Write(strconv.AppendInt(tmp[:0], int64(den), 10))
+		// Alignment only means anything with a fraction set, so it rides
+		// along with one rather than going out on its own.
+		if v, h := size.Alignment(); v != VAlignTop || h != HAlignLeft {
+			buf.WriteString(":v=")
+			buf.Write(strconv.AppendInt(tmp[:0], int64(v), 10))
+			buf.WriteString(":h=")
+			buf.Write(strconv.AppendInt(tmp[:0], int64(h), 10))
+		}
+	}
+	buf.WriteByte(';')
+	buf.WriteString(grapheme)
+	buf.WriteString("\x1b\\")
+	_, _ = w.Write(buf.Bytes())
+}
+
 func (w *writer) Flush() (n int, err error) {
 	if w.buf.Len() == 0 {
 		// If we didn't write any visual changes, make sure we make any

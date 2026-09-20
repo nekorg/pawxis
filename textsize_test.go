@@ -1,6 +1,8 @@
 package vaxis
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 	"unsafe"
 )
@@ -152,5 +154,76 @@ func TestScaledReportsWhenTheScaleKeyIsNeeded(t *testing.T) {
 	}
 	if !Scaled(1, 1).Fraction(1, 2).scaled() {
 		t.Error("a fraction needs the scale key")
+	}
+}
+
+func TestWriteTextSizeGoldenStrings(t *testing.T) {
+	tests := []struct {
+		name     string
+		size     TextSize
+		measured int
+		want     string
+	}{
+		{"scale only", Scaled(2, 1), 1, "\x1b]66;s=2:w=1;A\x1b\\"},
+		{"scale and width", Scaled(3, 2), 1, "\x1b]66;s=3:w=2;A\x1b\\"},
+		{"fraction", Scaled(1, 1).Fraction(1, 2), 1, "\x1b]66;s=1:w=1:n=1:d=2;A\x1b\\"},
+		{
+			"fraction with alignment",
+			Scaled(3, 2).Fraction(1, 3).Align(VAlignCentre, HAlignRight),
+			1,
+			"\x1b]66;s=3:w=2:n=1:d=3:v=2:h=1;A\x1b\\",
+		},
+		// Width 0 means "as vaxis measured it", and the measured width is
+		// what goes on the wire. Never w=0: the cursor advance has to be
+		// knowable here, not only in the terminal.
+		{"width from the measurement", Scaled(2, 0), 2, "\x1b]66;s=2:w=2;A\x1b\\"},
+		{"alignment without a fraction is dropped",
+			Scaled(2, 1).Align(VAlignCentre, HAlignRight), 1, "\x1b]66;s=2:w=1;A\x1b\\"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			vx := newWriterTestVaxis(&out)
+			vx.tw.writeTextSize(tc.size, tc.measured, "A")
+			// The writer hides the cursor on the first write of a frame.
+			got := strings.TrimPrefix(vx.tw.buf.String(), "\x1b[?25l")
+			if got != tc.want {
+				t.Errorf("got  %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWriteTextSizeAlwaysCarriesAWidth(t *testing.T) {
+	// w=0 would leave the width up to the terminal, and then scale*width is
+	// unknowable here and the column arithmetic in the render loop is wrong.
+	for measured := 0; measured <= 3; measured++ {
+		var out bytes.Buffer
+		vx := newWriterTestVaxis(&out)
+		vx.tw.writeTextSize(Scaled(2, 0), measured, "A")
+		got := strings.TrimPrefix(vx.tw.buf.String(), "\x1b[?25l")
+		if !contains(got, ":w=") || contains(got, ":w=0;") {
+			t.Errorf("measured %d produced %q", measured, got)
+		}
+	}
+}
+
+func TestTextScaleImpliesExplicitWidth(t *testing.T) {
+	// The two are one capability with two halves. A quirk that turns the
+	// width key off has to take the scale key with it, or a state that cannot
+	// happen becomes reachable and the render loop trusts it.
+	vx := &Vaxis{}
+	vx.caps.textScale = true
+	vx.caps.explicitWidth = false
+	vx.normaliseTextSizing()
+	if vx.caps.textScale {
+		t.Error("textScale survived explicitWidth being turned off")
+	}
+
+	vx.caps.explicitWidth = true
+	vx.caps.textScale = true
+	vx.normaliseTextSizing()
+	if !vx.caps.textScale {
+		t.Error("normalising cleared a coherent pair")
 	}
 }

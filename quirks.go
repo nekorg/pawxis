@@ -24,8 +24,11 @@ func (vx *Vaxis) applyQuirks() {
 		// timeout, and losing it means we stop pinning cell widths and
 		// start disagreeing with kitty about complex scripts. kitty has
 		// had the text sizing protocol since 0.40, so just say so.
+		// Same round trip, same version: 0.40 is where both the width key
+		// and the scale key landed.
 		if atLeastKitty(id, 0, 40) {
 			vx.caps.explicitWidth = true
+			vx.caps.textScale = true
 		}
 	case strings.HasPrefix(id, "tmux "):
 		// Compare numeric versions, ignoring patch letters and RC suffixes.
@@ -90,6 +93,7 @@ func (vx *Vaxis) applyQuirks() {
 	if os.Getenv("VAXIS_FORCE_XTWINOPS") != "" {
 		vx.xtwinops = true
 	}
+	vx.normaliseTextSizing()
 }
 
 // atLeastKitty reports whether a "kitty(x.y.z)" terminal id is at least
@@ -116,4 +120,14 @@ func atLeastKitty(id string, major int, minor int) bool {
 		return gotMajor > major
 	}
 	return gotMinor >= minor
+}
+
+// normaliseTextSizing keeps the two OSC 66 capabilities coherent. textScale
+// implies explicitWidth, so a quirk that turned the width key off has to take
+// the scale key with it; the alternative is a state that cannot happen being
+// reachable anyway.
+func (vx *Vaxis) normaliseTextSizing() {
+	if !vx.caps.explicitWidth {
+		vx.caps.textScale = false
+	}
 }
