@@ -111,7 +111,130 @@ func (win Window) SetCell(col int, row int, cell Cell) {
 	if row < 0 || col < 0 {
 		return
 	}
+	// Sizing is set with [Window.SetMulticell] and nowhere else, so there is
+	// exactly one way a multicell character can come into being and exactly
+	// one place that has to get the bookkeeping right.
+	cell.Size = 0
 	vx.screenNext.setCellDirect(col, row, cell)
+}
+
+// resolve walks a window's parents to an absolute screen position, answering
+// whether the cell is on screen at all.
+func (win Window) resolve(col int, row int) (*Vaxis, int, int, bool) {
+	if row >= win.Height || col >= win.Width || row < 0 || col < 0 {
+		return nil, 0, 0, false
+	}
+	vx := win.Vx
+	w := &win
+	for {
+		col += w.Column
+		row += w.Row
+		if w.Vx != nil {
+			vx = w.Vx
+		}
+		if w.Parent == nil {
+			break
+		}
+		w = w.Parent
+		if row >= w.Height || col >= w.Width || row < 0 || col < 0 {
+			return nil, 0, 0, false
+		}
+	}
+	if vx == nil || vx.screenNext == nil {
+		return nil, 0, 0, false
+	}
+	if row >= vx.screenNext.rows || col >= vx.screenNext.cols || row < 0 || col < 0 {
+		return nil, 0, 0, false
+	}
+	return vx, col, row, true
+}
+
+// SetMulticell places a scaled grapheme with its top left at col,row.
+//
+// It claims cell.Size.Cells() cells, stamping the covered ones as
+// continuations of this one, and returns the columns claimed. It claims
+// nothing and returns 0 when the block does not fit on the screen, when any
+// covered cell holds a sixel, or at scale above 1 in primary screen mode.
+//
+// The bounds check is not politeness. A terminal discards a multicell
+// character that does not fit, so a block overhanging the bottom would simply
+// vanish; one overhanging the right margin would wrap, because vaxis leaves
+// autowrap on, and take the rest of the frame with it.
+func (win Window) SetMulticell(col int, row int, cell Cell) int {
+	vx, scol, srow, ok := win.resolve(col, row)
+	if !ok {
+		return 0
+	}
+
+	measured := cell.Width
+	if measured == 0 {
+		measured = vx.characterWidth(cell.Grapheme)
+	}
+	cols, rows := cell.Size.Cells(measured)
+	if cols < 1 {
+		cols = 1
+	}
+	if rows < 1 {
+		rows = 1
+	}
+
+	// An ordinary cell is just a cell.
+	if cols == measured && rows == 1 && !cell.Size.scaled() {
+		win.SetCell(col, row, cell)
+		return measured
+	}
+
+	// renderPrimary appends a row at a time through EncodeCells, which knows
+	// nothing about OSC 66. A character spanning rows cannot be expressed
+	// that way at all.
+	if rows > 1 && vx.primaryScreen != nil {
+		return 0
+	}
+
+	if scol+cols > vx.screenNext.cols || srow+rows > vx.screenNext.rows {
+		return 0
+	}
+	// The block must fit inside the window it was asked for too, or a pane
+	// would paint over its neighbour.
+	if col+cols > win.Width || row+rows > win.Height {
+		return 0
+	}
+
+	for dy := 0; dy < rows; dy++ {
+		for dx := 0; dx < cols; dx++ {
+			if vx.screenNext.cell(scol+dx, srow+dy).sixel {
+				return 0
+			}
+		}
+	}
+
+	// Anything already here goes first, whole characters at a time.
+	for dy := 0; dy < rows; dy++ {
+		for dx := 0; dx < cols; dx++ {
+			vx.screenNext.clearMulticellAt(scol+dx, srow+dy)
+		}
+	}
+
+	cell.Width = measured
+	vx.screenNext.setCellDirect(scol, srow, cell)
+	for dy := 0; dy < rows; dy++ {
+		for dx := 0; dx < cols; dx++ {
+			if dx == 0 && dy == 0 {
+				continue
+			}
+			vx.screenNext.setCellDirect(scol+dx, srow+dy, Cell{
+				Character: Character{Grapheme: " ", Width: 1},
+				// The owner's style rides every covered cell: it makes a
+				// style change propagate into the damage pass, and it is
+				// what paints the reserved block correctly on a terminal
+				// that cannot scale.
+				Style: cell.Style,
+				Size:  continuationAt(dx, dy),
+			})
+		}
+	}
+	vx.screenNext.multicell = true
+	return cols
 }
 
 // SetStyle changes the style at a given location, leaving the text in place.
@@ -432,4 +555,50 @@ func (win Window) Wrap(segs ...Segment) (col int, row int) {
 		}
 	}
 	return col, row
+}
+
+// PrintScaled prints one line of segments with its top row at row, honouring
+// each segment's [Segment.Size].
+//
+// It does not wrap: a segment that does not fit is dropped rather than moved,
+// because wrapping arithmetic that is right for a one-row glyph is wrong for
+// one that is three rows tall. It returns the columns printed and the rows the
+// line claimed, which is the tallest scale that actually went down.
+//
+// [Window.Print] and the rest deliberately ignore Segment.Size. Teaching them
+// about it would mean teaching Wrap that a row is not always one row, and that
+// is a hot path for callers who will never scale anything.
+func (win Window) PrintScaled(row int, segs ...Segment) (col int, rows int) {
+	rows = 1
+	for _, seg := range segs {
+		it := NewCharacterIterator(seg.Text)
+		for {
+			cluster, ok := it.Next()
+			if !ok {
+				break
+			}
+			if cluster.Grapheme == "\n" {
+				continue
+			}
+			// Width 0 means vaxis measures it, which SetMulticell does with
+			// the terminal's own rules.
+			cluster.Width = 0
+			cell := Cell{
+				Character: cluster,
+				Style:     seg.Style,
+				Size:      seg.Size,
+			}
+			claimed := win.SetMulticell(col, row, cell)
+			if claimed == 0 {
+				// It did not fit. Everything after it on this line is in
+				// the same position, so stop rather than scatter.
+				return col, rows
+			}
+			col += claimed
+			if s := seg.Size.Scale(); s > rows {
+				rows = s
+			}
+		}
+	}
+	return col, rows
 }
