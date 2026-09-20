@@ -2511,6 +2511,15 @@ func (vx *Vaxis) SupportsKittyGraphics() bool {
 		vx.winSize.XPixel/vx.winSize.Cols > 0 && vx.winSize.YPixel/vx.winSize.Rows > 0
 }
 
+// CanShmGraphics returns true if the terminal reads kitty graphics out of a
+// shared memory object. It implies CanKittyGraphics, and it is the difference
+// between handing the terminal a pointer and base64ing every pixel.
+func (vx *Vaxis) CanShmGraphics() bool {
+	vx.mu.Lock()
+	defer vx.mu.Unlock()
+	return vx.caps.shmGraphics
+}
+
 func (vx *Vaxis) CanKittyKeyboard() bool {
 	vx.mu.Lock()
 	defer vx.mu.Unlock()
