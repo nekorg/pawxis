@@ -85,3 +85,59 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+func TestAppendPlacementCarriesTheSourceRectangle(t *testing.T) {
+	tests := map[string]struct {
+		key  placementKey
+		want string
+	}{
+		"whole image": {
+			placementKey{col: 3, row: 4},
+			"\x1B_Ga=p,i=9,p=196612,C=1,q=2\x1B\\",
+		},
+		"from the origin": {
+			placementKey{col: 3, row: 4, srcW: 40, srcH: 20},
+			"\x1B_Ga=p,i=9,p=196612,C=1,q=2,w=40,h=20\x1B\\",
+		},
+		"offset into the image": {
+			placementKey{col: 3, row: 4, srcX: 10, srcY: 5, srcW: 40, srcH: 20},
+			"\x1B_Ga=p,i=9,p=196612,C=1,q=2,x=10,y=5,w=40,h=20\x1B\\",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := string(appendPlacement(nil, 9, tc.key)); got != tc.want {
+				t.Errorf("got  %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTheSourceRectangleIsPartOfThePlacementKey(t *testing.T) {
+	// Two pieces of one image at one cell are two placements. Without the
+	// rectangle in the key the second would be diffed away as already placed,
+	// which is a surface that shows the wrong part of itself.
+	left := placementKey{col: 1, row: 2, id: 3, w: 4, h: 5, srcW: 40, srcH: 20}
+	right := left
+	right.srcX = 40
+	if left == right {
+		t.Fatal("two source rectangles compare as the same placement")
+	}
+}
+
+func TestASourceRectangleClaimsOnlyTheCellsItCovers(t *testing.T) {
+	vx := &Vaxis{screenNext: newScreen(), screenLast: newScreen(), winSize: Resize{Cols: 80, Rows: 24}}
+	vx.screenNext.resize(80, 24)
+	vx.screenLast.resize(80, 24)
+	img := &KittyImage{vx: vx, id: 7, w: 8, h: 4, pw: 80, ph: 80, cellPixW: 10, cellPixH: 20}
+	img.SetSourceRect(0, 20, 30, 40)
+	img.Draw(vx.Window())
+
+	for key := range vx.graphicsNext {
+		if key.w != 3 || key.h != 2 {
+			t.Fatalf("placement claims %dx%d cells, want 3x2", key.w, key.h)
+		}
+		return
+	}
+	t.Fatal("nothing was placed")
+}

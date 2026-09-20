@@ -65,8 +65,6 @@ func (p *PixelImage) Draw(at PixelPlacement) {
 		at.SourceX > p.width-at.SourceWidth || at.SourceY > p.height-at.SourceHeight {
 		panic("vaxis: invalid pixel image placement")
 	}
-	variant := fmt.Sprintf("%d/%d/%d/%d/%d/%d/%d/%d", at.ID, at.SourceX, at.SourceY,
-		at.SourceWidth, at.SourceHeight, at.Columns, at.Rows, at.Z)
 	// drawing the same id again replaces what is queued under it
 	for key := range p.vx.graphicsNext {
 		if key.id == p.id && key.pixelID == at.ID {
@@ -75,12 +73,12 @@ func (p *PixelImage) Draw(at PixelPlacement) {
 	}
 	p.vx.place(placementKey{
 		col: at.Column, row: at.Row, id: p.id, w: at.Columns, h: at.Rows,
-		z: int32(at.Z), pixelID: at.ID, variant: variant, generation: p.generation,
+		z: int32(at.Z), srcX: at.SourceX, srcY: at.SourceY, srcW: at.SourceWidth, srcH: at.SourceHeight,
+		pixelID: at.ID, generation: p.generation,
 	}, &pixelPlacement{img: p, at: at})
 }
 
-// pixelPlacement is one queued placement of a PixelImage. The key cannot hold
-// the source rectangle and z, so they travel here.
+// pixelPlacement is one queued placement of a PixelImage.
 type pixelPlacement struct {
 	img *PixelImage
 	at  PixelPlacement

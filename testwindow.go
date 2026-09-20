@@ -50,6 +50,9 @@ type PlacementSnapshot struct {
 	XOffset int
 	YOffset int
 	ZIndex  int32
+	// The part of the image shown, in the image's own pixels. A zero width
+	// means all of it.
+	SourceX, SourceY, SourceWidth, SourceHeight int
 }
 
 // Snapshot returns an immutable copy of the frame currently staged for the
@@ -80,7 +83,9 @@ func (vx *Vaxis) Snapshot() FrameSnapshot {
 			ImageID: p.id,
 			XOffset: p.xOff,
 			YOffset: p.yOff,
-			ZIndex:  p.z,
+			SourceX: p.srcX, SourceY: p.srcY,
+			SourceWidth: p.srcW, SourceHeight: p.srcH,
+			ZIndex: p.z,
 		})
 	}
 	sort.Slice(snapshot.placements, func(i, j int) bool {

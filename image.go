@@ -119,25 +119,27 @@ func (vx *Vaxis) NewImage(img image.Image) (Image, error) {
 }
 
 type KittyImage struct {
-	vx       *Vaxis
-	img      image.Image
-	id       uint64
-	w        int
-	h        int
-	pw       int // encoded width in pixels
-	ph       int // encoded height in pixels
-	reqW     int
-	reqH     int
-	reqPW    int
-	reqPH    int
-	xOff     int // placement offset within the first cell, pixels
-	yOff     int
-	z        int32 // kitty z index; negative draws under the terminal's text
-	cellPixW int
-	cellPixH int
-	uploaded int32
-	encoding int32
-	buf      *bytes.Buffer
+	vx    *Vaxis
+	img   image.Image
+	id    uint64
+	w     int
+	h     int
+	pw    int // encoded width in pixels
+	ph    int // encoded height in pixels
+	reqW  int
+	reqH  int
+	reqPW int
+	reqPH int
+	xOff  int // placement offset within the first cell, pixels
+	yOff  int
+	z     int32 // kitty z index; negative draws under the terminal's text
+	// The part of the image to show, in pixels. Zero width means all of it.
+	srcX, srcY, srcW, srcH int
+	cellPixW               int
+	cellPixH               int
+	uploaded               int32
+	encoding               int32
+	buf                    *bytes.Buffer
 	// raw is straight (non premultiplied) rgba, set instead of buf when the
 	// image goes out as f=32 rather than a png.
 	raw []byte
@@ -193,15 +195,24 @@ func (k *KittyImage) Draw(win Window) {
 	}
 	col, row := win.Origin()
 	log.Trace("placing kitty image at cell %d,%d", col, row)
+	w, h := k.w, k.h
+	if k.srcW > 0 && k.cellPixW > 0 && k.cellPixH > 0 {
+		w = (k.srcW + k.cellPixW - 1) / k.cellPixW
+		h = (k.srcH + k.cellPixH - 1) / k.cellPixH
+	}
 	k.vx.place(placementKey{
 		col:  col,
 		row:  row,
 		id:   k.id,
-		w:    k.w,
-		h:    k.h,
+		w:    w,
+		h:    h,
 		xOff: k.xOff,
 		yOff: k.yOff,
 		z:    k.z,
+		srcX: k.srcX,
+		srcY: k.srcY,
+		srcW: k.srcW,
+		srcH: k.srcH,
 	}, k)
 }
 
@@ -220,7 +231,7 @@ func (k *KittyImage) writePlacement(w io.Writer, p placementKey) {
 		}
 		atomicStore(&k.uploaded, true)
 	}
-	buf := [64]byte{}
+	buf := [96]byte{}
 	_, _ = w.Write(appendPlacement(buf[:0], k.id, p))
 }
 
@@ -249,6 +260,22 @@ func appendPlacement(b []byte, id uint64, p placementKey) []byte {
 	if p.z != 0 {
 		b = append(b, ",z="...)
 		b = strconv.AppendInt(b, int64(p.z), 10)
+	}
+	if p.srcW > 0 {
+		// The source rectangle, which is how the same upload is shown in
+		// pieces. x,y,w,h are the image's own pixels, not the screen's.
+		if p.srcX > 0 {
+			b = append(b, ",x="...)
+			b = strconv.AppendInt(b, int64(p.srcX), 10)
+		}
+		if p.srcY > 0 {
+			b = append(b, ",y="...)
+			b = strconv.AppendInt(b, int64(p.srcY), 10)
+		}
+		b = append(b, ",w="...)
+		b = strconv.AppendInt(b, int64(p.srcW), 10)
+		b = append(b, ",h="...)
+		b = strconv.AppendInt(b, int64(p.srcH), 10)
 	}
 	return append(b, "\x1B\\"...)
 }
@@ -332,6 +359,21 @@ func (k *KittyImage) SetOffset(x int, y int) {
 // Takes effect on the next Draw.
 func (k *KittyImage) SetZIndex(z int32) {
 	k.z = z
+}
+
+// SetSourceRect limits placements to a rectangle of the image, in the image's
+// own pixels. A zero width means the whole image, which is the default.
+//
+// This is how one upload is shown in pieces: a surface clipped by a pane edge
+// or covered by a panel is the same image placed at a different source
+// rectangle, not a second image of the visible part.
+//
+// Takes effect on the next Draw.
+func (k *KittyImage) SetSourceRect(x, y, w, h int) {
+	if w < 0 || h < 0 {
+		w, h = 0, 0
+	}
+	k.srcX, k.srcY, k.srcW, k.srcH = x, y, w, h
 }
 
 // PixelSize returns the dimensions of the encoded image in pixels.
@@ -678,12 +720,13 @@ type placementKey struct {
 	// is already placed. A z that changed without the key changing would never
 	// reach the terminal.
 	z int32
+	// The source rectangle, for the same reason: showing a different part of
+	// the same image at the same cell is a different placement.
+	srcX, srcY, srcW, srcH int
 	// pixelID is a PixelImage's own placement id; zero means the id is
-	// packed from the cell. variant and generation make a PixelImage
-	// placement that changed its rectangle, or was invalidated, a different
-	// placement.
+	// packed from the cell. generation makes an invalidated PixelImage
+	// placement a different placement.
 	pixelID    uint32
-	variant    string
 	generation uint64
 }
 
