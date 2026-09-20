@@ -395,10 +395,14 @@ func (win Window) Print(segs ...Segment) (col int, row int) {
 //	"This line has mo…"
 //
 // If the row is outside the bounds of the window, nothing will be printed
-func (win Window) PrintTruncate(row int, segs ...Segment) {
+// PrintTruncate prints segments on one row, cutting the tail off with an
+// ellipsis rather than wrapping. It returns the column it advanced to, which
+// is the width it drew: the measurement is already done in here, and a caller
+// that asks for it again pays for every grapheme twice.
+func (win Window) PrintTruncate(row int, segs ...Segment) int {
 	cols, rows := win.Size()
 	if row < 0 || row >= rows || cols <= 0 {
-		return
+		return 0
 	}
 
 	type printCell struct {
@@ -424,6 +428,7 @@ func (win Window) PrintTruncate(row int, segs ...Segment) {
 				Character: truncator,
 				Style:     cell.style,
 			})
+			col = ellipsisCol + truncator.Width
 			return false
 		}
 		if more && col+w >= cols {
@@ -431,6 +436,7 @@ func (win Window) PrintTruncate(row int, segs ...Segment) {
 				Character: truncator,
 				Style:     cell.style,
 			})
+			col = cols
 			return false
 		}
 		win.SetCell(col, row, Cell{
@@ -453,7 +459,7 @@ func (win Window) PrintTruncate(row int, segs ...Segment) {
 				style: seg.Style,
 			}
 			if havePending && !flush(pending, true) {
-				return
+				return col
 			}
 			pending = cell
 			havePending = true
@@ -462,6 +468,7 @@ func (win Window) PrintTruncate(row int, segs ...Segment) {
 	if havePending {
 		flush(pending, false)
 	}
+	return col
 }
 
 // Println prints a single line of text to the specified row. If the text is

@@ -55,3 +55,18 @@ func TestFillOffScreenWritesNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintTruncateReportsWhatItDrew(t *testing.T) {
+	win := NewOffscreenWindow(10, 2)
+	if got := win.New(0, 0, 10, 1).PrintTruncate(0, Segment{Text: "abc"}); got != 3 {
+		t.Fatalf("advance = %d, want 3", got)
+	}
+	// A wide grapheme is two columns, not two runes.
+	if got := win.New(0, 1, 10, 1).PrintTruncate(0, Segment{Text: "漢字"}); got != 4 {
+		t.Fatalf("wide advance = %d, want 4", got)
+	}
+	// Truncated text fills the window, ellipsis included.
+	if got := win.New(0, 0, 4, 1).PrintTruncate(0, Segment{Text: "abcdefgh"}); got != 4 {
+		t.Fatalf("truncated advance = %d, want 4", got)
+	}
+}
