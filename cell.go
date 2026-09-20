@@ -16,6 +16,13 @@ type Cell struct {
 	// sixel marks if this cell has had a sixel graphic drawn on it.
 	// If true, it won't be drawn in the render cycle.
 	sixel bool
+	// Size is the OSC 66 text sizing for this cell. Set it with
+	// [Window.SetMulticell]; [Window.SetCell] clears it.
+	//
+	// It lands in padding Cell already had, so the cell stays the same size
+	// and the render loop's hot path is unchanged. [TestCellStaysInItsWord]
+	// holds that.
+	Size TextSize
 }
 
 // Parses an SGR styled string into a slice of [Cell]s. This function does not
