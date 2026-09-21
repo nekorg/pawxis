@@ -1061,6 +1061,17 @@ func (vx *Vaxis) render() {
 				vx.tw.writeExplicitWidth(next.Width, next.Grapheme)
 			default:
 				_, _ = vx.tw.WriteString(next.Grapheme)
+				if !KittyOnlyBuild && !vx.caps.explicitWidth && !isASCII(next.Grapheme) {
+					// The terminal was never told how wide this is and is
+					// free to disagree with what we measured. Where the next
+					// cell goes is then a guess, and a guess that is one
+					// column out slides the rest of the row over whatever was
+					// on it before, which no later frame repairs because the
+					// model believes it wrote what it meant to. Position the
+					// next write absolutely instead; it costs a few bytes per
+					// non-ascii grapheme on terminals that cannot pin a width.
+					reposition = true
+				}
 			}
 			col += vx.claimFootprint(next, col, row)
 		}

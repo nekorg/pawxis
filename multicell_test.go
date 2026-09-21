@@ -284,6 +284,9 @@ func TestPrintScaledStopsRatherThanScatteringWhenItRunsOut(t *testing.T) {
 // column short of where the next write assumes it is, and everything after it
 // on the row lands one cell to the left, over whatever was there before.
 func TestAnUnscalableBlockClaimsOnlyTheCellItDrewIn(t *testing.T) {
+	if KittyOnlyBuild {
+		t.Skip("the kitty-only build has the scale key by construction")
+	}
 	out := &bytes.Buffer{}
 	vx := newMulticellTestVaxis(out, 10, 4)
 	vx.caps.textScale = false
@@ -336,4 +339,50 @@ func replayRow(stream string, cols int) string {
 		i += size
 	}
 	return string(row)
+}
+
+// A terminal that cannot be told how wide a grapheme is may not agree with
+// what we measured, and an advance that is one column out slides the rest of
+// the row over the last frame. Nothing after such a grapheme may depend on
+// where the terminal thinks the cursor ended up.
+func TestAnUnpinnableGraphemeDoesNotDecideWhereTheNextCellGoes(t *testing.T) {
+	for name, explicitWidth := range map[string]bool{
+		"without explicit width": false,
+		"with explicit width":    true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := &bytes.Buffer{}
+			vx := newMulticellTestVaxis(out, 12, 2)
+			vx.caps.textScale = false
+			vx.caps.explicitWidth = explicitWidth
+			vx.caps.unicodeCore = true
+			win := vx.testWindow()
+
+			win.SetCell(0, 0, Cell{Character: Character{Grapheme: "\U0001F4AC", Width: 2}})
+			win.SetCell(2, 0, Cell{Character: Character{Grapheme: "X", Width: 1}})
+			vx.render()
+			_, _ = vx.tw.Flush()
+
+			stream := out.String()
+			at := strings.Index(stream, "X")
+			if at < 0 {
+				t.Fatalf("X was never written: %q", stream)
+			}
+			// Either the width was pinned on the wire, or the next write says
+			// out loud which column it belongs in.
+			pinned := strings.Contains(stream, "\x1b]66;")
+			positioned := strings.Contains(stream[:at], "\x1b[1;3H")
+			if !pinned && !positioned {
+				t.Errorf("X follows an unpinned grapheme with neither a width nor a position: %q", stream)
+			}
+			// The replay below reads printed text, which an OSC 66 payload is
+			// not, so it is only meaningful where nothing was pinned.
+			if pinned {
+				return
+			}
+			if got, want := replayRow(stream, 12), "\U0001F4AC X         "; got != want {
+				t.Errorf("the row reads %q, want %q", got, want)
+			}
+		})
+	}
 }
