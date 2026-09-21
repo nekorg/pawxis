@@ -453,3 +453,38 @@ func TestCursorPositionIgnoresStaleReport(t *testing.T) {
 		t.Fatalf("CursorPosition() = %d,%d, want 2,6", row, col)
 	}
 }
+
+// A queue of resize reports hands back the first one. After two font size
+// changes that is a size two changes out of date, and applying it lays the
+// application out for a grid that is gone.
+func TestTheSizeReportThatCountsIsTheLastOne(t *testing.T) {
+	vx := &Vaxis{
+		queue:      make(chan Event, 8),
+		screenNext: newScreen(),
+		screenLast: newScreen(),
+		winSize:    Resize{Cols: 103, Rows: 52, XPixel: 927, YPixel: 1040},
+		ready:      true,
+	}
+	vx.screenNext.resize(103, 52)
+	vx.screenLast.resize(103, 52)
+
+	report := func(rows, cols, h, w int) {
+		vx.handleSequence(ansi.CSI{
+			Parameters:    [ansi.InlineCSIParams]uint32{48, uint32(rows), uint32(cols), uint32(h), uint32(w)},
+			NumParameters: 5,
+			Final:         't',
+		})
+	}
+	report(61, 116, 1037, 928)
+	report(49, 93, 1029, 930)
+
+	vx.mu.Lock()
+	last, has := vx.sizeReportLast, vx.sizeReportHas
+	vx.mu.Unlock()
+	if !has {
+		t.Fatal("no report was remembered")
+	}
+	if want := (Resize{Cols: 93, Rows: 49, XPixel: 930, YPixel: 1029}); last != want {
+		t.Fatalf("remembered %#v, want the most recent %#v", last, want)
+	}
+}

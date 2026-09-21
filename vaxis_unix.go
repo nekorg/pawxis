@@ -47,28 +47,34 @@ func (vx *Vaxis) reportWinsize() (Resize, error) {
 	reportSizeChars := vx.caps.reportSizeChars
 	reportSizePixels := vx.caps.reportSizePixels
 	vx.mu.Unlock()
-	if inBandResize {
-		select {
-		case report := <-vx.chSizeReport:
-			if report.chars && report.pixels {
-				return report.size, nil
-			}
-		default:
+	// Cells from the kernel, pixels from the terminal. Each of them is right
+	// about one half and wrong about the other.
+	//
+	// The kernel holds what the terminal set on the pty and cannot be late or
+	// stale about rows and columns. Its pixel fields are another matter:
+	// ghostty updates rows and columns when the font size changes and leaves
+	// xpixel and ypixel at whatever they were when the window was made, so a
+	// cell measured from them is the wrong size for good.
+	//
+	// The terminal's own in-band report has both, and the one that matters is
+	// the most recent one. Reading it off a queue hands back the first, which
+	// after two font size changes is a size two changes out of date, applied
+	// as if it were current.
+	vx.mu.Lock()
+	last, hasLast := vx.sizeReportLast, vx.sizeReportHas
+	vx.mu.Unlock()
+
+	size, err := vx.winsizeFromKernel()
+	if err == nil && size.Cols > 0 && size.Rows > 0 {
+		if hasLast && last.Cols == size.Cols && last.Rows == size.Rows {
+			size.XPixel, size.YPixel = last.XPixel, last.YPixel
+		}
+		if size.XPixel > 0 && size.YPixel > 0 {
+			return size, nil
 		}
 	}
-	// The kernel before the terminal. A terminal sets the pty's window size
-	// when it resizes and the kernel has held it ever since: that answer is
-	// free, cannot be late, and cannot be stale. Asking the terminal instead
-	// is a round trip whose answer some terminals compute from a state they
-	// have not finished changing, which lands the application in a layout for
-	// a grid that is gone.
-	//
-	// The one thing the kernel can be short of is pixels: a multiplexer
-	// passes cells through and reports no pixel size at all. That is what the
-	// terminal's own answer is for.
-	size, err := vx.winsizeFromKernel()
-	if err == nil && (size.XPixel > 0 && size.YPixel > 0) {
-		return size, nil
+	if inBandResize && hasLast {
+		return last, nil
 	}
 	if xtwinops && reportSizeChars && reportSizePixels {
 		log.Trace("requesting screen size from terminal")

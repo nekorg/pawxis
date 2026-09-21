@@ -147,26 +147,30 @@ const (
 const kittyKeyboardAllFlags = int(CSIuDisambiguate | CSIuReportEvents | CSIuAlternateKeys | CSIuAllKeys | CSIuAssociatedText)
 
 type Vaxis struct {
-	queue            chan Event
-	tty              tty
-	parser           *ansi.Parser
-	tw               *writer
-	screenNext       *screen
-	screenLast       *screen
-	primaryScreen    *primaryScreen
-	graphicsNext     map[placementKey]placer
-	graphicsLast     map[placementKey]placer
-	mouseShapeNext   MouseShape
-	mouseShapeLast   MouseShape
-	appIDLast        appID
-	pastePending     bool
-	chClipboard      chan string
-	chSigWinSz       chan os.Signal
-	chSigKill        chan os.Signal
-	chCursorPos      chan [2]int
-	chQuit           chan bool
-	winSize          Resize
-	chSizeReport     chan sizeReport
+	queue          chan Event
+	tty            tty
+	parser         *ansi.Parser
+	tw             *writer
+	screenNext     *screen
+	screenLast     *screen
+	primaryScreen  *primaryScreen
+	graphicsNext   map[placementKey]placer
+	graphicsLast   map[placementKey]placer
+	mouseShapeNext MouseShape
+	mouseShapeLast MouseShape
+	appIDLast      appID
+	pastePending   bool
+	chClipboard    chan string
+	chSigWinSz     chan os.Signal
+	chSigKill      chan os.Signal
+	chCursorPos    chan [2]int
+	chQuit         chan bool
+	winSize        Resize
+	chSizeReport   chan sizeReport
+	// sizeReportLast is the most recent in-band resize report. The one that
+	// matters is the last one, and a queue hands back the first.
+	sizeReportLast   Resize
+	sizeReportHas    bool
 	ready            bool
 	caps             capabilities
 	graphicsProtocol int
@@ -1543,6 +1547,7 @@ func (vx *Vaxis) handleSequence(seq ansi.Sequence) {
 					changed := size != vx.winSize
 					ready := vx.ready
 					vx.caps.inBandResize = true
+					vx.sizeReportLast, vx.sizeReportHas = size, true
 					vx.mu.Unlock()
 					if !ready {
 						vx.postSizeReport(sizeReport{
@@ -2503,6 +2508,15 @@ func (vx *Vaxis) claimFootprint(cell Cell, col int, row int) (skip int) {
 		measured = vx.characterWidth(cell.Grapheme)
 	}
 	cols, rows := cell.Size.Cells(measured)
+	if !KittyOnlyBuild && !vx.caps.textScale {
+		// A terminal without the scale key drew the glyph at its natural
+		// size, so it covered its own cell and nothing else. The rest of the
+		// block is ordinary cells that the row loop paints one at a time, and
+		// claiming them here would skip them: the cursor then sits a column
+		// short of where the next write assumes it is, and the remainder of
+		// the row lands one cell to the left, over the last frame.
+		cols, rows = measured, 1
+	}
 	if cols < 1 {
 		cols = 1
 	}

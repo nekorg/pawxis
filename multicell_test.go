@@ -2,8 +2,10 @@ package vaxis
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // newMulticellTestVaxis is a Vaxis with a screen big enough for a block and
@@ -274,4 +276,64 @@ func TestPrintScaledStopsRatherThanScatteringWhenItRunsOut(t *testing.T) {
 			t.Errorf("a grapheme that did not fit was placed at column %d", c)
 		}
 	}
+}
+
+// A terminal without the scale key draws the glyph at its natural size, so it
+// covers its own cell and nothing else. The rest of the block is ordinary
+// cells, painted one at a time. Claiming them anyway leaves the cursor a
+// column short of where the next write assumes it is, and everything after it
+// on the row lands one cell to the left, over whatever was there before.
+func TestAnUnscalableBlockClaimsOnlyTheCellItDrewIn(t *testing.T) {
+	out := &bytes.Buffer{}
+	vx := newMulticellTestVaxis(out, 10, 4)
+	vx.caps.textScale = false
+	win := vx.testWindow()
+
+	win.SetMulticell(0, 0, Cell{
+		Character: Character{Grapheme: "A", Width: 1},
+		Size:      Scaled(2, 1),
+	})
+	win.SetCell(2, 0, Cell{Character: Character{Grapheme: "X", Width: 1}})
+	vx.render()
+	_, _ = vx.tw.Flush()
+
+	if got, want := replayRow(out.String(), 10), "A X       "; got != want {
+		t.Errorf("the row reads %q, want %q", got, want)
+	}
+}
+
+// replayRow walks an emitted stream and answers what the top row of the screen
+// would say afterwards, which is the only way to tell where a character
+// actually landed rather than what order it was written in.
+func replayRow(stream string, cols int) string {
+	row := []rune(strings.Repeat(" ", cols))
+	col, line := 0, 0
+	for i := 0; i < len(stream); {
+		if stream[i] == 0x1b {
+			j := i + 1
+			if j < len(stream) && stream[j] == '[' {
+				j++
+			}
+			params := j
+			for j < len(stream) && (stream[j] == ';' || stream[j] == '?' || (stream[j] >= '0' && stream[j] <= '9')) {
+				j++
+			}
+			if j < len(stream) && stream[j] == 'H' {
+				if parts := strings.Split(stream[params:j], ";"); len(parts) == 2 {
+					r, _ := strconv.Atoi(parts[0])
+					c, _ := strconv.Atoi(parts[1])
+					line, col = r-1, c-1
+				}
+			}
+			i = j + 1
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(stream[i:])
+		if line == 0 && col >= 0 && col < cols {
+			row[col] = r
+		}
+		col++
+		i += size
+	}
+	return string(row)
 }
