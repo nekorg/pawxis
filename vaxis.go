@@ -2635,15 +2635,23 @@ func (vx *Vaxis) dropDepartedMulticells() {
 				continue
 			}
 			staged := vx.screenNext.cell(col, row)
-			if staged == gone || !(staged.sixel || staged.Size.continuationCell()) {
-				// Either it is still there, or the row loop writes this cell
-				// itself and the write is the erase.
+			if staged == gone {
+				// Still there.
 				continue
 			}
-			vx.tw.writeCUP(row+1, col+1)
-			_, _ = vx.tw.WriteString(" ")
-			// The terminal blanked the whole block, so nothing we believed
-			// about those cells holds any more.
+			// The row loop writes this cell itself, and that write is the
+			// erase. A continuation cell is the one thing it will not write,
+			// because touching a covered cell erases whatever owns it, so
+			// that block has to be taken away by hand.
+			if staged.sixel || staged.Size.continuationCell() {
+				vx.tw.writeCUP(row+1, col+1)
+				_, _ = vx.tw.WriteString(" ")
+			}
+			// Either way the terminal blanks the whole block, and not just
+			// the cell that was written to. Nothing we believed about the
+			// rest of the footprint holds any more: a line of text sharing
+			// those rows is gone from the screen too, and left in the model
+			// it is never drawn again.
 			cols, rows := gone.Size.Cells(gone.Width)
 			for dy := 0; dy < rows; dy++ {
 				for dx := 0; dx < cols; dx++ {
