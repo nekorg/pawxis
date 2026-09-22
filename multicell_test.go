@@ -414,3 +414,35 @@ func TestTheWriteAfterAMulticellSaysWhereItGoes(t *testing.T) {
 		t.Errorf("X was written without being placed first:\n%q", stream)
 	}
 }
+
+// A multicell character that moves by less than its own height leaves its old
+// top left under the new one's block. The row loop cannot write a covered cell,
+// so unless the old character is erased outright the rows the new one does not
+// cover keep showing a slice of it, and only a full repaint clears them.
+func TestAMulticellThatMovedOntoItselfIsTakenAwayFirst(t *testing.T) {
+	out := &bytes.Buffer{}
+	vx := newMulticellTestVaxis(out, 10, 8)
+	vx.caps.textScale = true
+	win := vx.testWindow()
+
+	block := Cell{Character: Character{Grapheme: "A", Width: 1}, Size: Scaled(3, 1)}
+	win.SetMulticell(0, 4, block)
+	vx.render()
+	_, _ = vx.tw.Flush()
+
+	// One row up, so the old block's top left is a continuation of the new.
+	out.Reset()
+	win.SetMulticell(0, 3, block)
+	vx.render()
+	_, _ = vx.tw.Flush()
+
+	stream := out.String()
+	erase := strings.Index(stream, "\x1b[5;1H ")
+	drawn := strings.Index(stream, "\x1b]66;")
+	if erase < 0 {
+		t.Fatalf("the old block was never taken away:\n%q", stream)
+	}
+	if drawn >= 0 && erase > drawn {
+		t.Errorf("the old block was taken away after the new one was drawn:\n%q", stream)
+	}
+}

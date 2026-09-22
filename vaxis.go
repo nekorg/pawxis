@@ -822,6 +822,8 @@ func (vx *Vaxis) render() {
 		_, _ = vx.tw.WriteString(tparm(mouseShape, stripControls(string(vx.mouseShapeNext))))
 		vx.mouseShapeLast = vx.mouseShapeNext
 	}
+	// Before the damage pass, which zeroes the very cells this reads.
+	vx.dropDepartedMulticells()
 	vx.expandMulticellDamage()
 	for row := 0; row < vx.screenNext.rows; row += 1 {
 		reposition = true
@@ -2578,6 +2580,11 @@ func (vx *Vaxis) claimFootprint(cell Cell, col int, row int) (skip int) {
 // Doing it for the last screen as well as the next is what removes a departing
 // multicell character: zeroing the stale owner makes the row loop write a
 // space there, and the terminal erases the whole block.
+//
+// That last part is why [Vaxis.dropDepartedMulticells] exists beside this one:
+// the row loop cannot write a cell this frame has staged as somebody else's
+// continuation, and a character that moved by less than its own height leaves
+// its old owner under exactly that.
 func (vx *Vaxis) expandMulticellDamage() {
 	if !vx.screenNext.multicell && !vx.screenLast.multicell {
 		return
@@ -2591,6 +2598,61 @@ func (vx *Vaxis) expandMulticellDamage() {
 			}
 			vx.invalidateOwner(next[col], col, row)
 			vx.invalidateOwner(last[col], col, row)
+		}
+	}
+}
+
+// dropDepartedMulticells erases, before anything else is drawn, every multicell
+// character the terminal is holding that this frame does not draw in the same
+// place and that the row loop will not overwrite by itself.
+//
+// A terminal erases a multicell character when something is written over its
+// top left cell, which is how one normally goes away: the frame stages
+// something else there and the row loop writes it. The exception is a character
+// that moved by less than its own height. Its old top left is then covered by
+// the new one's block, so this frame has a continuation cell staged there, and
+// the row loop skips a continuation because touching a covered cell erases the
+// character that owns it. Nothing then tells the terminal about the old one,
+// and the rows of it the new one does not cover stay on screen: half a glyph
+// nobody drew, which only a full repaint clears.
+//
+// A space is enough to erase one, and the cell is painted again a moment later
+// by whatever covers it now.
+func (vx *Vaxis) dropDepartedMulticells() {
+	// The flag is stamped on the screen a multicell was staged into, and the
+	// render loop copies cells into screenLast rather than swapping the
+	// screens, so either one having it is reason enough to look.
+	if !vx.screenNext.multicell && !vx.screenLast.multicell {
+		return
+	}
+	for row := 0; row < vx.screenLast.rows; row++ {
+		for col := 0; col < vx.screenLast.cols; col++ {
+			gone := vx.screenLast.cell(col, row)
+			if !gone.Size.scaled() {
+				continue
+			}
+			if col >= vx.screenNext.cols || row >= vx.screenNext.rows {
+				continue
+			}
+			staged := vx.screenNext.cell(col, row)
+			if staged == gone || !(staged.sixel || staged.Size.continuationCell()) {
+				// Either it is still there, or the row loop writes this cell
+				// itself and the write is the erase.
+				continue
+			}
+			vx.tw.writeCUP(row+1, col+1)
+			_, _ = vx.tw.WriteString(" ")
+			// The terminal blanked the whole block, so nothing we believed
+			// about those cells holds any more.
+			cols, rows := gone.Size.Cells(gone.Width)
+			for dy := 0; dy < rows; dy++ {
+				for dx := 0; dx < cols; dx++ {
+					c, r := col+dx, row+dy
+					if c < vx.screenLast.cols && r < vx.screenLast.rows {
+						vx.screenLast.setCellDirect(c, r, Cell{})
+					}
+				}
+			}
 		}
 	}
 }
