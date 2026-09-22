@@ -386,3 +386,31 @@ func TestAnUnpinnableGraphemeDoesNotDecideWhereTheNextCellGoes(t *testing.T) {
 		})
 	}
 }
+
+// Where the cursor ends up after a multicell character is the terminal's
+// arithmetic: it claims s*w cells, and it is dropped or wrapped outright when
+// that does not fit the line. Trusting it costs a whole row the moment the two
+// disagree, so the next write says where it goes.
+func TestTheWriteAfterAMulticellSaysWhereItGoes(t *testing.T) {
+	out := &bytes.Buffer{}
+	vx := newMulticellTestVaxis(out, 10, 4)
+	vx.caps.textScale = true
+	win := vx.testWindow()
+
+	win.SetMulticell(0, 0, Cell{
+		Character: Character{Grapheme: "A", Width: 1},
+		Size:      Scaled(2, 1),
+	})
+	win.SetCell(2, 0, Cell{Character: Character{Grapheme: "X", Width: 1}})
+	vx.render()
+	_, _ = vx.tw.Flush()
+
+	stream := out.String()
+	at := strings.Index(stream, "X")
+	if at < 0 {
+		t.Fatal("the cell after the block was never written")
+	}
+	if !strings.Contains(stream[:at], "\x1b[1;3H") {
+		t.Errorf("X was written without being placed first:\n%q", stream)
+	}
+}

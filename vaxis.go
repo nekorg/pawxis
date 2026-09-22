@@ -1054,6 +1054,17 @@ func (vx *Vaxis) render() {
 				_, _ = vx.tw.WriteString(" ")
 			case (KittyOnlyBuild || vx.caps.textScale) && next.Size.scaled():
 				vx.tw.writeTextSize(next.Size, next.Width, next.Grapheme)
+				// A multicell character is the one write whose landing place
+				// the terminal decides. It claims s*w cells, it is dropped
+				// outright when that does not fit the line, and where the
+				// cursor ends up afterwards is the terminal's arithmetic
+				// rather than ours. Put the next write where it belongs
+				// instead of counting on that: a cursor one column out here
+				// slides the rest of the row over the last frame and runs it
+				// off the right edge, where it wraps onto the row below and
+				// no later frame repairs it, because the model believes it
+				// wrote what it meant to.
+				reposition = true
 			case (KittyOnlyBuild || vx.caps.explicitWidth) && next.Width <= maxExplicitWidth && !isASCII(next.Grapheme):
 				// pin the cell count for anything the terminal might
 				// measure differently than we did. kitty's own spec says
