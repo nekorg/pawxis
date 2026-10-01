@@ -111,6 +111,15 @@ func (win Window) SetCell(col int, row int, cell Cell) {
 	if row < 0 || col < 0 {
 		return
 	}
+	// A cell a multicell character covers is not ours to overwrite one cell at
+	// a time. Leaving the owner claiming a cell that now says something else
+	// puts the model out of step with the screen, and the terminal then moves
+	// the cursor past the whole character rather than into it, so the rest of
+	// that row lands s*w columns right of where the model believes it did.
+	// Take the character away whole and let this cell stand on its own.
+	if prev := vx.screenNext.cell(col, row); prev.Size.scaled() || prev.Size.continuationCell() {
+		vx.screenNext.clearMulticellAt(col, row)
+	}
 	// Sizing is set with [Window.SetMulticell] and nowhere else, so there is
 	// exactly one way a multicell character can come into being and exactly
 	// one place that has to get the bookkeeping right.

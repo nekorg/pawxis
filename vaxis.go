@@ -2604,17 +2604,16 @@ func (vx *Vaxis) expandMulticellDamage() {
 
 // dropDepartedMulticells erases, before anything else is drawn, every multicell
 // character the terminal is holding that this frame does not draw in the same
-// place and that the row loop will not overwrite by itself.
+// place.
 //
-// A terminal erases a multicell character when something is written over its
-// top left cell, which is how one normally goes away: the frame stages
-// something else there and the row loop writes it. The exception is a character
-// that moved by less than its own height. Its old top left is then covered by
-// the new one's block, so this frame has a continuation cell staged there, and
-// the row loop skips a continuation because touching a covered cell erases the
-// character that owns it. Nothing then tells the terminal about the old one,
-// and the rows of it the new one does not cover stay on screen: half a glyph
-// nobody drew, which only a full repaint clears.
+// A terminal erases a multicell character only when something is written over
+// its top left cell, and the row loop cannot be trusted to write there. A
+// character that moved by less than its own height has a continuation of the
+// new block staged over its old top left, which the row loop skips. One that
+// had a cell written into it was taken away whole by SetCell, so its top left
+// is blank in both screens and the row loop sees nothing to do. Either way the
+// terminal keeps the old glyph, and text written over a lower row of it moves
+// the cursor past the whole block instead of into it.
 //
 // A space is enough to erase one, and the cell is painted again a moment later
 // by whatever covers it now.
@@ -2636,22 +2635,16 @@ func (vx *Vaxis) dropDepartedMulticells() {
 			}
 			staged := vx.screenNext.cell(col, row)
 			if staged == gone {
-				// Still there.
+				// Still there, saying the same thing in the same place.
 				continue
 			}
-			// The row loop writes this cell itself, and that write is the
-			// erase. A continuation cell is the one thing it will not write,
-			// because touching a covered cell erases whatever owns it, so
-			// that block has to be taken away by hand.
-			if staged.sixel || staged.Size.continuationCell() {
-				vx.tw.writeCUP(row+1, col+1)
-				_, _ = vx.tw.WriteString(" ")
-			}
-			// Either way the terminal blanks the whole block, and not just
-			// the cell that was written to. Nothing we believed about the
-			// rest of the footprint holds any more: a line of text sharing
-			// those rows is gone from the screen too, and left in the model
-			// it is never drawn again.
+			vx.tw.writeCUP(row+1, col+1)
+			_, _ = vx.tw.WriteString(" ")
+			// The terminal blanked the whole block, and not just the cell
+			// that was written to. Nothing we believed about the rest of the
+			// footprint holds any more: a line of text sharing those rows is
+			// gone from the screen too, and left in the model it is never
+			// drawn again.
 			cols, rows := gone.Size.Cells(gone.Width)
 			for dy := 0; dy < rows; dy++ {
 				for dx := 0; dx < cols; dx++ {

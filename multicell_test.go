@@ -210,6 +210,59 @@ func TestADepartingMulticellCharacterIsErased(t *testing.T) {
 	}
 }
 
+// A cell written into a block takes the whole character away in the model, so
+// the owner never claims a cell that now says something else.
+func TestSetCellIntoABlockTakesTheWholeCharacterAway(t *testing.T) {
+	vx := newMulticellTestVaxis(&bytes.Buffer{}, 10, 6)
+	win := vx.testWindow()
+
+	win.SetMulticell(1, 1, Cell{
+		Character: Character{Grapheme: "A", Width: 1},
+		Size:      Scaled(2, 1),
+	})
+	win.SetCell(2, 2, Cell{Character: Character{Grapheme: "X", Width: 1}})
+
+	if c := vx.screenNext.cell(2, 2); c.Grapheme != "X" || c.Size != 0 {
+		t.Errorf("the written cell = %+v, want a plain X", c)
+	}
+	for _, at := range [][2]int{{1, 1}, {2, 1}, {1, 2}} {
+		c := vx.screenNext.cell(at[0], at[1])
+		if c.Size.scaled() || c.Size.continuationCell() || c.Grapheme == "A" {
+			t.Errorf("cell %d,%d still belongs to the block: %+v", at[0], at[1], c)
+		}
+	}
+}
+
+// Text landing on a lower row of a block on screen leaves the top left blank in
+// both screens, so the row loop has nothing to write there. Only a write to
+// the top left erases the character, which is why the erase is explicit.
+func TestABlockWrittenOverBelowItsTopIsErasedFirst(t *testing.T) {
+	out := &bytes.Buffer{}
+	vx := newMulticellTestVaxis(out, 10, 6)
+	win := vx.testWindow()
+
+	block := Cell{Character: Character{Grapheme: "A", Width: 1}, Size: Scaled(2, 1)}
+	win.SetMulticell(1, 1, block)
+	vx.render()
+	_, _ = vx.tw.Flush()
+
+	out.Reset()
+	win.Clear()
+	win.SetMulticell(1, 1, block)
+	win.SetCell(2, 2, Cell{Character: Character{Grapheme: "X", Width: 1}})
+	vx.render()
+	_, _ = vx.tw.Flush()
+
+	stream := out.String()
+	erase := strings.Index(stream, "\x1b[2;2H ")
+	if erase < 0 {
+		t.Fatalf("the block was never erased:\n%q", stream)
+	}
+	if x := strings.Index(stream, "X"); x >= 0 && x < erase {
+		t.Errorf("X was written into the block before it was erased:\n%q", stream)
+	}
+}
+
 func TestWithoutTheScaleKeyTheBlockIsStillReserved(t *testing.T) {
 	// The whole degradation promise: the model claims the same cells either
 	// way, so nothing shifts. Only the ink differs.
