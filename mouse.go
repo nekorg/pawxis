@@ -14,6 +14,10 @@ type Mouse struct {
 	Modifiers ModifierMask
 	XPixel    int
 	YPixel    int
+	// Outside says the pointer is off the window: a held-button drag that
+	// left it, or a leave. Row and Col mean nothing then. only known with
+	// SGR pixel reporting, since cell reports never leave the grid.
+	Outside bool
 }
 
 // MouseButton represents a mouse button
@@ -139,6 +143,10 @@ func parseMouseEvent(seq ansi.CSI, ws Resize, enableSGRPixels bool) (Mouse, bool
 		mouse.YPixel = seq.Param(2)
 		mouse.Col = pixelToCell(mouse.XPixel, ws.XPixel, ws.Cols)
 		mouse.Row = pixelToCell(mouse.YPixel, ws.YPixel, ws.Rows)
+		mouse.Outside = mouse.EventType == EventLeave ||
+			mouse.XPixel < 0 || mouse.YPixel < 0 ||
+			(ws.XPixel > 0 && mouse.XPixel >= ws.XPixel) ||
+			(ws.YPixel > 0 && mouse.YPixel >= ws.YPixel)
 	} else {
 		mouse.Col = seq.Param(1) - 1
 		mouse.Row = seq.Param(2) - 1
