@@ -345,12 +345,6 @@ func (p *Parser) param(r rune) {
 		p.paramAcc = 0
 		p.paramDigits = 0
 		p.paramEmpty = true
-	case '-':
-		// Negative parameters are not in ECMA-48, but kitty's extended
-		// SGR-pixels mouse protocol reports coordinates outside the
-		// window as negative numbers.
-		p.paramNeg = true
-		p.paramEmpty = false
 	default:
 		digit := uint32(r) - 0x30
 		if p.paramAcc > (^uint32(0)-digit)/10 {
@@ -380,6 +374,39 @@ func (p *Parser) addParam() {
 // A final character has arrived, so determine the control function to be
 // executed from private marker, intermediate character(s) and final
 // character, and execute it, passing in the parameter list.
+// mouseDispatch emits an SGR mouse report. any other parameter count is not
+// one, and goes out as a plain CSI if it can.
+func (p *Parser) mouseDispatch(r rune) {
+	n := p.paramsLen
+	if p.paramDigits > 0 || p.paramEmpty || p.paramsLen > 0 {
+		n += 1
+	}
+	if n != 3 {
+		if !p.paramNeg && p.paramsNeg == 0 {
+			p.csiDispatch(r)
+		}
+		return
+	}
+	p.addParam()
+	p.emit(MouseSeq{
+		Button:  p.params[0],
+		X:       p.signedParam(1),
+		Y:       p.signedParam(2),
+		Release: r == 'm',
+	})
+}
+
+func (p *Parser) signedParam(i int) int {
+	v := math.MaxInt
+	if uint64(p.params[i]) <= uint64(math.MaxInt) {
+		v = int(p.params[i])
+	}
+	if p.paramsNeg&(1<<uint(i)) != 0 {
+		return -v
+	}
+	return v
+}
+
 func (p *Parser) csiDispatch(r rune) {
 	csi := CSI{
 		Final: r,
@@ -397,7 +424,6 @@ func (p *Parser) csiDispatch(r rune) {
 	}
 	csi.NumParameters = p.paramsLen
 	csi.ColonSeparators = p.paramsColon
-	csi.NegativeParams = p.paramsNeg
 	if p.paramsLen <= InlineCSIParams {
 		copy(csi.Parameters[:], p.params[:p.paramsLen])
 	} else {
@@ -625,11 +651,9 @@ func csiEntry(r rune, p *Parser) stateFn {
 		// colorspace should be ignored
 		p.param(r)
 		return csiParam
-	case r == '-' && p.mode == ParserModeInput:
-		// kitty's extended SGR-pixels mouse protocol sends negative
-		// coordinates; only terminal input uses them
-		p.param(r)
-		return csiParam
+	case r == '<' && p.mode == ParserModeInput:
+		p.collect(r)
+		return csiMouse
 	case in(r, 0x3C, 0x3F):
 		p.collect(r)
 		return csiParam
@@ -667,11 +691,6 @@ func csiParam(r rune, p *Parser) stateFn {
 		// colorspace should be ignored
 		p.param(r)
 		return csiParam
-	case r == '-' && p.mode == ParserModeInput:
-		// kitty's extended SGR-pixels mouse protocol sends negative
-		// coordinates; only terminal input uses them
-		p.param(r)
-		return csiParam
 	case in(r, 0x40, 0x7E):
 		p.csiDispatch(r)
 		return ground
@@ -701,6 +720,41 @@ func csiParam(r rune, p *Parser) stateFn {
 //
 // C0 controls will still be executed while a control sequence is being
 // ignored
+// csiMouse reads what follows CSI < on input, which is where SGR mouse reports
+// live. kitty's pixel reports (mode 1016) go negative when a drag leaves the
+// window to the left or above, and CSI parameters have no sign, so this is the
+// one place a '-' is allowed: once, in front of x or y. anything that turns
+// out not to be a mouse report carries on as a plain CSI, unless it already
+// took a sign.
+func csiMouse(r rune, p *Parser) stateFn {
+	switch {
+	case in(r, 0x00, 0x17), r == 0x19, in(r, 0x1C, 0x1F):
+		p.execute(r)
+		return csiMouse
+	case r == 0x7F:
+		return csiMouse
+	case r == '-':
+		if p.paramsLen == 0 || p.paramDigits > 0 || p.paramNeg {
+			return csiIgnore
+		}
+		p.paramNeg = true
+		return csiMouse
+	case p.paramNeg && p.paramDigits == 0 && !in(r, 0x30, 0x39):
+		// a sign with no number after it
+		return csiIgnore(r, p)
+	case in(r, 0x30, 0x39), r == ';':
+		p.param(r)
+		return csiMouse
+	case r == 'M', r == 'm':
+		p.mouseDispatch(r)
+		return ground
+	case p.paramNeg || p.paramsNeg != 0:
+		return csiIgnore(r, p)
+	default:
+		return csiParam(r, p)
+	}
+}
+
 func csiIgnore(r rune, p *Parser) stateFn {
 	switch {
 	case in(r, 0x00, 0x17), r == 0x19, in(r, 0x1C, 0x1F):
@@ -1165,6 +1219,23 @@ func (seq SS3) String() string {
 	return fmt.Sprintf("SS3 0x%X", rune(seq))
 }
 
+// MouseSeq is an SGR mouse report, CSI < Pb ; Px ; Py M (or m on release).
+// it is not a CSI because the coordinates can be negative, see csiMouse.
+type MouseSeq struct {
+	// Button is Pb as sent: button, modifier and motion bits
+	Button  uint32
+	X, Y    int
+	Release bool
+}
+
+func (seq MouseSeq) String() string {
+	final := 'M'
+	if seq.Release {
+		final = 'm'
+	}
+	return fmt.Sprintf("CSI < %d ; %d ; %d %c", seq.Button, seq.X, seq.Y, final)
+}
+
 // A CSI Sequence
 type CSI struct {
 	Intermediate    [MaxIntermediate]rune
@@ -1173,11 +1244,7 @@ type CSI struct {
 	ExtraParameters []uint32
 	NumParameters   int
 	ColonSeparators uint32
-	// NegativeParams marks parameters that arrived with a leading '-'
-	// (kitty's extended SGR-pixels mouse protocol); Param applies the
-	// sign.
-	NegativeParams uint32
-	Final          rune
+	Final           rune
 }
 
 func (seq CSI) Intermediates() []rune {
@@ -1196,14 +1263,10 @@ func (seq CSI) Param(i int) int {
 		return 0
 	}
 	ret := seq.Params()[i]
-	v := math.MaxInt
-	if uint64(ret) <= uint64(math.MaxInt) {
-		v = int(ret)
+	if uint64(ret) > uint64(math.MaxInt) {
+		return math.MaxInt
 	}
-	if i < MaxCSIParams && seq.NegativeParams&(1<<uint(i)) != 0 {
-		return -v
-	}
-	return v
+	return int(ret)
 }
 
 func (seq CSI) ColonAfter(i int) bool {

@@ -1286,25 +1286,42 @@ func TestOSC(t *testing.T) {
 	}
 }
 
-func TestCSINegativeParametersInInputMode(t *testing.T) {
-	// kitty's extended SGR-pixels mouse protocol reports coordinates
-	// outside the window as negative numbers (e.g. on mouse leave).
-	parse := NewParser(strings.NewReader("\x1b[<288;-13;-5M"), ParserModeInput)
-
-	seq := <-parse.Next()
-	csi, ok := seq.(CSI)
-	if !ok {
-		t.Fatalf("sequence = %T, want CSI", seq)
+func TestSGRMouseInInputMode(t *testing.T) {
+	tests := map[string]struct {
+		in   string
+		want []string
+	}{
+		"press":    {"\x1b[<0;10;20M", []string{"ansi.MouseSeq CSI < 0 ; 10 ; 20 M"}},
+		"release":  {"\x1b[<0;10;20m", []string{"ansi.MouseSeq CSI < 0 ; 10 ; 20 m"}},
+		"negative": {"\x1b[<288;-13;-5M", []string{"ansi.MouseSeq CSI < 288 ; -13 ; -5 M"}},
+		// a sign is only good once, in front of x or y
+		"sign mid number": {"\x1b[<35;12-3;5Mx", []string{"ansi.Print Print: \"x\""}},
+		"sign trailing":   {"\x1b[<35;7-;5Mx", []string{"ansi.Print Print: \"x\""}},
+		"double sign":     {"\x1b[<35;--7;5Mx", []string{"ansi.Print Print: \"x\""}},
+		"signed button":   {"\x1b[<-35;7;5Mx", []string{"ansi.Print Print: \"x\""}},
+		"bare sign":       {"\x1b[<35;-;5Mx", []string{"ansi.Print Print: \"x\""}},
+		"signed, 4 args":  {"\x1b[<35;-7;5;1Mx", []string{"ansi.Print Print: \"x\""}},
+		"signed, colon":   {"\x1b[<35;-7:5Mx", []string{"ansi.Print Print: \"x\""}},
+		// CSI < that is not a mouse report stays a CSI
+		"other final": {"\x1b[<1;2u", []string{"ansi.CSI CSI < 1 ; 2 u"}},
+		"4 args":      {"\x1b[<1;2;3;4M", []string{"ansi.CSI CSI < 1 ; 2 ; 3 ; 4 M"}},
+		"colon":       {"\x1b[<1:2M", []string{"ansi.CSI CSI < 1 : 2 M"}},
+		// '-' anywhere else is the intermediate ECMA-48 says it is
+		"intermediate": {"\x1b[5-q", []string{"ansi.CSI CSI - 5 q"}},
 	}
-	if got, want := csi.Final, rune('M'); got != want {
-		t.Fatalf("final = %q, want %q", got, want)
-	}
-	if got, want := csi.NumParameters, 3; got != want {
-		t.Fatalf("parameter count = %d, want %d", got, want)
-	}
-	for i, want := range []int{288, -13, -5} {
-		if got := csi.Param(i); got != want {
-			t.Fatalf("param %d = %d, want %d", i, got, want)
-		}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			parse := NewParser(strings.NewReader(tc.in), ParserModeInput)
+			var got []string
+			for seq := range parse.Next() {
+				if _, ok := seq.(EOF); ok {
+					break
+				}
+				got = append(got, fmt.Sprintf("%T %s", seq, seq))
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got  %q\nwant %q", got, tc.want)
+			}
+		})
 	}
 }

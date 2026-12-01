@@ -2,7 +2,6 @@ package vaxis
 
 import (
 	"go.rockorager.dev/vaxis/ansi"
-	"go.rockorager.dev/vaxis/log"
 )
 
 // Mouse is a mouse event
@@ -91,66 +90,67 @@ const (
 )
 
 func pixelToCell(px, length, cells int) int {
-	if length > 0 {
-		return px * cells / length
+	if length <= 0 {
+		return 0
 	}
-	return 0
+	n := px * cells
+	// floor, so a pixel left of or above the window is cell -1, not 0
+	if n < 0 {
+		return (n - length + 1) / length
+	}
+	return n / length
 }
 
-func parseMouseEvent(seq ansi.CSI, ws Resize, enableSGRPixels bool) (Mouse, bool) {
-	mouse := Mouse{}
-	intermediates := seq.Intermediates()
-	if len(intermediates) != 1 || intermediates[0] != '<' {
-		log.Error("[CSI] unknown sequence: %s", seq)
-		return mouse, false
+func parseMouseEvent(seq ansi.MouseSeq, ws Resize, enableSGRPixels bool) Mouse {
+	code := int(seq.Button)
+	if enableSGRPixels && code&mouseLeave != 0 {
+		// kitty sets motion and whatever else on a leave and says to ignore
+		// all of it, the position too
+		return Mouse{
+			Button:    MouseNoButton,
+			Row:       -1,
+			Col:       -1,
+			EventType: EventLeave,
+			XPixel:    seq.X,
+			YPixel:    seq.Y,
+			Outside:   true,
+		}
 	}
 
-	if seq.NumParameters != 3 {
-		log.Error("[CSI] unknown sequence: %s", seq)
-		return mouse, false
-	}
-
-	switch seq.Final {
-	case 'M':
-		mouse.EventType = EventPress
-	case 'm':
+	mouse := Mouse{EventType: EventPress}
+	if seq.Release {
 		mouse.EventType = EventRelease
 	}
 
 	// buttons are encoded with the high two and low two bits
-	button := seq.Param(0) & buttonBits
-	mouse.Button = MouseButton(button)
+	mouse.Button = MouseButton(code & buttonBits)
 
-	if seq.Param(0)&motion != 0 {
+	if code&motion != 0 {
 		mouse.EventType = EventMotion
 	}
 
-	if seq.Param(0)&mouseModShift != 0 {
+	if code&mouseModShift != 0 {
 		mouse.Modifiers |= ModShift
 	}
-	if seq.Param(0)&mouseModAlt != 0 {
+	if code&mouseModAlt != 0 {
 		mouse.Modifiers |= ModAlt
 	}
-	if seq.Param(0)&mouseModCtrl != 0 {
+	if code&mouseModCtrl != 0 {
 		mouse.Modifiers |= ModCtrl
 	}
 
 	if enableSGRPixels {
-		if seq.Param(0)&mouseLeave != 0 {
-			mouse.EventType = EventLeave
-		}
-		mouse.XPixel = seq.Param(1)
-		mouse.YPixel = seq.Param(2)
+		mouse.XPixel = seq.X
+		mouse.YPixel = seq.Y
 		mouse.Col = pixelToCell(mouse.XPixel, ws.XPixel, ws.Cols)
 		mouse.Row = pixelToCell(mouse.YPixel, ws.YPixel, ws.Rows)
-		mouse.Outside = mouse.EventType == EventLeave ||
-			mouse.XPixel < 0 || mouse.YPixel < 0 ||
+		mouse.Outside = mouse.XPixel < 0 || mouse.YPixel < 0 ||
 			(ws.XPixel > 0 && mouse.XPixel >= ws.XPixel) ||
 			(ws.YPixel > 0 && mouse.YPixel >= ws.YPixel)
 	} else {
-		mouse.Col = seq.Param(1) - 1
-		mouse.Row = seq.Param(2) - 1
+		mouse.Col = seq.X - 1
+		mouse.Row = seq.Y - 1
 	}
 
-	return mouse, true
+	return mouse
 }

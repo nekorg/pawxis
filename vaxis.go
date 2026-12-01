@@ -1353,6 +1353,12 @@ func (vx *Vaxis) handleSequence(seq ansi.Sequence) {
 			key.EventType = EventPaste
 		}
 		vx.PostEventBlocking(key)
+	case ansi.MouseSeq:
+		vx.mu.Lock()
+		ws := vx.winSize
+		sgrPixels := vx.caps.sgrPixels
+		vx.mu.Unlock()
+		vx.PostEventBlocking(parseMouseEvent(seq, ws, sgrPixels))
 	case ansi.CSI:
 		intermediates := seq.Intermediates()
 		switch seq.Final {
@@ -1508,14 +1514,8 @@ func (vx *Vaxis) handleSequence(seq ansi.Sequence) {
 				}
 			}
 		case 'M', 'm':
-			vx.mu.Lock()
-			ws := vx.winSize
-			sgrPixels := vx.caps.sgrPixels
-			vx.mu.Unlock()
-			mouse, ok := parseMouseEvent(seq, ws, sgrPixels)
-			if ok {
-				vx.PostEventBlocking(mouse)
-			}
+			// SGR reports come in as ansi.MouseSeq, this is anything else
+			log.Error("[CSI] unknown sequence: %s", seq)
 			return
 		case 't':
 			if seq.NumParameters < 3 {
