@@ -176,6 +176,7 @@ type Vaxis struct {
 	graphicsProtocol int
 	graphicsIDNext   uint64
 	graphicsEpoch    uint64
+	strips           map[uint64]*DataStrip // by image id, for ENOENT replies
 	reqCursorPos     bool
 	cursorQueryMu    sync.Mutex
 	charCache        map[string]int
@@ -807,6 +808,7 @@ func (vx *Vaxis) render() {
 		vx.tw.writeCUP(key.row+1, key.col+1)
 		p.writePlacement(vx.tw, key)
 	}
+	vx.syncStrips()
 	// Save this frame as the last frame, and stage the next one in a fresh
 	// map. Handing the same map to both makes graphicsLast an alias of
 	// graphicsNext, and a diff against yourself never finds anything: after
@@ -1663,6 +1665,9 @@ func (vx *Vaxis) handleSequence(seq ansi.Sequence) {
 		}
 		if strings.HasPrefix(seq.Data, "G") {
 			vx.PostEventBlocking(kittyGraphics{})
+			if vx.stripLost(seq.Data) {
+				vx.PostEventBlocking(Redraw{})
+			}
 			if strings.HasPrefix(seq.Data, shmQueryReply) && strings.HasSuffix(seq.Data, ";OK") {
 				vx.PostEventBlocking(shmGraphics{})
 			}
