@@ -94,7 +94,7 @@ func (s *DataStrip) Destroy() {
 	delete(s.vx.strips, s.id)
 	s.vx.mu.Unlock()
 	s.vx.removeImagePlacement(s.id)
-	s.vx.writeControlString(fmt.Sprintf("\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", s.id))
+	s.vx.queueImageDelete(s.id)
 }
 
 func (s *DataStrip) needsFull() bool {

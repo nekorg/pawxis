@@ -154,8 +154,10 @@ type Vaxis struct {
 	screenNext     *screen
 	screenLast     *screen
 	primaryScreen  *primaryScreen
-	graphicsNext   map[placementKey]placer
-	graphicsLast   map[placementKey]placer
+	graphicsNext       map[placementKey]placer
+	graphicsLast       map[placementKey]placer
+	pendingDeletes     map[uint64]struct{}
+	pendingDeleteOrder []uint64
 	mouseShapeNext MouseShape
 	mouseShapeLast MouseShape
 	appIDLast      appID
@@ -790,12 +792,16 @@ func (vx *Vaxis) render() {
 	// two loops are a delete followed by a place of the same id; fusing them
 	// would make a z change into a disappearance.
 	for key, p := range vx.graphicsLast {
+		if vx.isPendingDelete(key.id) {
+			continue
+		}
 		// Delete all previous placements on a refresh
 		if _, still := vx.graphicsNext[key]; still && !vx.refresh {
 			continue
 		}
 		p.deletePlacement(vx.tw, key)
 	}
+	vx.flushPendingDeletes(vx.tw)
 	if vx.refresh {
 		vx.graphicsLast = nil
 	}
@@ -1137,6 +1143,7 @@ func (vx *Vaxis) renderPrimary() {
 	graphicsChanged := !samePlacements(vx.graphicsLast, graphics)
 	regionChanged := vx.primaryRegionChanged()
 	if primary.rendered && len(primary.append) == 0 && !primary.resized && !vx.refresh && !regionChanged && !graphicsChanged {
+		vx.flushPendingDeletes(vx.tw)
 		return
 	}
 	forceRegionPaint := graphicsChanged
@@ -1150,12 +1157,18 @@ func (vx *Vaxis) renderPrimary() {
 		// them with the text. Delete every placement and place them again
 		// after the region is painted.
 		for key, p := range vx.graphicsLast {
+			if vx.isPendingDelete(key.id) {
+				continue
+			}
 			p.deletePlacement(vx.tw, key)
 		}
+		vx.flushPendingDeletes(vx.tw)
 		vx.graphicsLast = nil
 		_, _ = vx.tw.WriteString("\x1B[J")
 		primary.resized = false
 		forceRegionPaint = true
+	} else {
+		vx.flushPendingDeletes(vx.tw)
 	}
 	if len(primary.append) > 0 {
 		for _, s := range primary.append {
@@ -2267,6 +2280,7 @@ func (vx *Vaxis) Suspend() error {
 	} else {
 		vx.exitPrimaryScreen()
 	}
+	vx.flushPendingDeletesControl()
 
 	// Reset to user value, or CursorDefault.
 	_, _ = vx.tw.WriteControlString(tparm(cursorStyleSet, int(vx.userCursorStyle)))

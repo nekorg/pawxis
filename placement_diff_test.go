@@ -2,6 +2,7 @@ package vaxis
 
 import (
 	"bytes"
+	"image"
 	"io"
 	"strings"
 	"testing"
@@ -102,5 +103,82 @@ func TestBeginGraphicsFrameDropsPlacementsFromSuppressedFrame(t *testing.T) {
 	}
 	if got := out.String(); strings.Contains(got, "<place old>") || !strings.Contains(got, "<place current>") {
 		t.Fatalf("visible frame placed stale graphics: %q", got)
+	}
+}
+
+func TestKittyImageDestroyDeferredIntoSyncFrame(t *testing.T) {
+	var out bytes.Buffer
+	vx := newWriterTestVaxis(&out)
+	vx.caps.synchronizedUpdate = true
+	vx.winSize = Resize{Cols: 2, Rows: 1, XPixel: 16, YPixel: 16}
+
+	pix := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	img1 := vx.NewKittyPixels(pix)
+	img2 := vx.NewKittyPixels(pix)
+
+	img1.Draw(vx.Window())
+	vx.Render()
+	out.Reset()
+
+	// destroy old image before Render, matching pawbar's paint -> Render order
+	img2.Draw(vx.Window())
+	img1.Destroy()
+	img1.Destroy()
+	if out.Len() != 0 {
+		t.Fatalf("Destroy wrote outside Render: %q", out.String())
+	}
+
+	vx.Render()
+	got := out.String()
+	if !strings.HasPrefix(got, hideCursorSeq+syncUpdateStartSeq) || !strings.HasSuffix(got, syncUpdateEndSeq) {
+		t.Fatalf("render output not wrapped in sync update: %q", got)
+	}
+	if strings.Count(got, "a=d,d=I,i=1,q=2") != 1 {
+		t.Fatalf("expected single deferred image delete for id 1: %q", got)
+	}
+	if strings.Contains(got, "a=d,d=i,i=1,") {
+		t.Fatalf("redundant placement delete emitted for destroyed image: %q", got)
+	}
+	if !strings.Contains(got, "a=p,i=2,") {
+		t.Fatalf("replacement image placement missing: %q", got)
+	}
+}
+
+func TestPixelImageAndDataStripDestroyDeferredIntoSyncFrame(t *testing.T) {
+	vx, out := pixelTestVaxis(t)
+	vx.caps.synchronizedUpdate = true
+
+	pimg, err := vx.NewPixelImage(2, 1, make([]byte, 8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	strip, err := vx.NewDataStrip(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pimg.Draw(placementForTest())
+	strip.Draw(0, 0)
+	vx.Render()
+	out.Reset()
+
+	pimg.Destroy()
+	pimg.Destroy()
+	strip.Destroy()
+	strip.Destroy()
+	if out.Len() != 0 {
+		t.Fatalf("Destroy wrote outside Render: %q", out.String())
+	}
+
+	vx.Render()
+	got := out.String()
+	if !strings.HasPrefix(got, hideCursorSeq+syncUpdateStartSeq) || !strings.HasSuffix(got, syncUpdateEndSeq) {
+		t.Fatalf("render output not wrapped in sync update: %q", got)
+	}
+	if strings.Count(got, "a=d,d=I,i="+itoa(pimg.id)+",q=2") != 1 {
+		t.Fatalf("missing deferred PixelImage delete: %q", got)
+	}
+	if strings.Count(got, "a=d,d=I,i="+itoa(strip.id)+",q=2") != 1 {
+		t.Fatalf("missing deferred DataStrip delete: %q", got)
 	}
 }

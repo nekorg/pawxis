@@ -137,7 +137,7 @@ func (p *PixelImage) Destroy() {
 	}
 	p.destroyed = true
 	p.vx.removeImagePlacement(p.id)
-	p.vx.writeControlString(fmt.Sprintf("\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", p.id))
+	p.vx.queueImageDelete(p.id)
 	p.png = nil
 	p.uploaded = false
 }

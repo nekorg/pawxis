@@ -86,6 +86,50 @@ func (vx *Vaxis) removeImagePlacement(id uint64) {
 	}
 }
 
+// defers freeing image id until next synchronized render
+func (vx *Vaxis) queueImageDelete(id uint64) {
+	vx.mu.Lock()
+	defer vx.mu.Unlock()
+	if vx.pendingDeletes == nil {
+		vx.pendingDeletes = map[uint64]struct{}{}
+	}
+	if _, ok := vx.pendingDeletes[id]; ok {
+		return
+	}
+	vx.pendingDeletes[id] = struct{}{}
+	vx.pendingDeleteOrder = append(vx.pendingDeleteOrder, id)
+}
+
+func (vx *Vaxis) isPendingDelete(id uint64) bool {
+	_, ok := vx.pendingDeletes[id]
+	return ok
+}
+
+func (vx *Vaxis) flushPendingDeletes(w io.Writer) {
+	if len(vx.pendingDeleteOrder) == 0 {
+		return
+	}
+	buf := [48]byte{}
+	for _, id := range vx.pendingDeleteOrder {
+		b := append(buf[:0], "\x1B_Ga=d,d=I,i="...)
+		b = strconv.AppendUint(b, id, 10)
+		b = append(b, ",q=2\x1B\\"...)
+		_, _ = w.Write(b)
+		delete(vx.pendingDeletes, id)
+	}
+	vx.pendingDeleteOrder = vx.pendingDeleteOrder[:0]
+}
+
+func (vx *Vaxis) flushPendingDeletesControl() {
+	vx.mu.Lock()
+	var buf bytes.Buffer
+	vx.flushPendingDeletes(&buf)
+	vx.mu.Unlock()
+	if buf.Len() > 0 {
+		vx.writeControl(buf.Bytes())
+	}
+}
+
 // BeginGraphicsFrame clears placements staged by the previous frame. Call it
 // before drawing a frame when rendering can be suppressed by visibility
 // reports.
@@ -139,6 +183,7 @@ type KittyImage struct {
 	cellPixH               int
 	uploaded               int32
 	encoding               int32
+	destroyed              int32
 	buf                    *bytes.Buffer
 	// raw is straight (non premultiplied) rgba, set instead of buf when the
 	// image goes out as f=32 rather than a png.
@@ -186,7 +231,7 @@ func (vx *Vaxis) NewKittyPixels(img image.Image) *KittyImage {
 
 // Draw draws the [Image] to the [Window].
 func (k *KittyImage) Draw(win Window) {
-	if atomicLoad(&k.encoding) {
+	if atomicLoad(&k.destroyed) || atomicLoad(&k.encoding) {
 		return
 	}
 	if k.reqW != 0 && k.reqH != 0 && k.cellSizeChanged() {
@@ -289,9 +334,14 @@ func appendDeletePlacement(b []byte, id uint64, p placementKey) []byte {
 	return append(b, "\x1B\\"...)
 }
 
-// Destroy deletes this image from memory
+// queues image deletion for next render
 func (k *KittyImage) Destroy() {
-	k.vx.writeControlString(fmt.Sprintf("\x1B_Ga=d,d=I,i=%d,q=2\x1B\\", k.id))
+	if k == nil || atomicLoad(&k.destroyed) {
+		return
+	}
+	atomicStore(&k.destroyed, true)
+	k.vx.removeImagePlacement(k.id)
+	k.vx.queueImageDelete(k.id)
 }
 
 func (k *KittyImage) CellSize() (w int, h int) {
