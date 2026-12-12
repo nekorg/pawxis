@@ -18,7 +18,8 @@ type unixTTY struct {
 
 func openTTY(path string) (tty, error) {
 	if path != "" {
-		file, err := os.OpenFile(path, os.O_RDWR, 0)
+		// a process without a controlling terminal would otherwise adopt this one
+		file, err := os.OpenFile(path, os.O_RDWR|unix.O_NOCTTY, 0)
 		if err != nil {
 			return nil, err
 		}
