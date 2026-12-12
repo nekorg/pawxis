@@ -1,6 +1,9 @@
 package vaxis
 
-import "testing"
+import (
+	"image"
+	"testing"
+)
 
 func TestAppendPlacementEmitsTheOptionalKeysOnlyWhenSet(t *testing.T) {
 	tests := map[string]struct {
@@ -64,17 +67,23 @@ func TestZIndexIsPartOfThePlacementKey(t *testing.T) {
 	}
 }
 
-func TestZIndexSurvivesFromTheImageToTheKey(t *testing.T) {
-	k := &KittyImage{id: 3}
-	k.SetZIndex(-1)
-	if k.z != -1 {
-		t.Fatalf("z = %d, want -1", k.z)
+func TestZIndexSurvivesFromThePlacementToTheKey(t *testing.T) {
+	vx := &Vaxis{screenNext: newScreen(), screenLast: newScreen(), winSize: Resize{Cols: 80, Rows: 24}}
+	vx.screenNext.resize(80, 24)
+	vx.screenLast.resize(80, 24)
+	k := &KittyImage{vx: vx, id: 3, w: 1, h: 1}
+	vx.Window().Place(k, Placement{Z: -1})
+	for key := range vx.graphicsNext {
+		if key.z != -1 {
+			t.Fatalf("z = %d, want -1", key.z)
+		}
+		// two placements of one image at one cell differ by z alone
+		if got := string(appendPlacement(nil, k.id, key)); !contains(got, ",z=-1") {
+			t.Errorf("placement %q lost the z index", got)
+		}
+		return
 	}
-	// Two placements of the same image at the same cell differ by z alone,
-	// which is the case Draw has to carry through.
-	if got := string(appendPlacement(nil, k.id, placementKey{id: k.id, z: k.z})); !contains(got, ",z=-1") {
-		t.Errorf("placement %q lost the z index", got)
-	}
+	t.Fatal("nothing placed")
 }
 
 func contains(s, sub string) bool {
@@ -130,8 +139,7 @@ func TestASourceRectangleClaimsOnlyTheCellsItCovers(t *testing.T) {
 	vx.screenNext.resize(80, 24)
 	vx.screenLast.resize(80, 24)
 	img := &KittyImage{vx: vx, id: 7, w: 8, h: 4, pw: 80, ph: 80, cellPixW: 10, cellPixH: 20}
-	img.SetSourceRect(0, 20, 30, 40)
-	img.Draw(vx.Window())
+	vx.Window().Place(img, Placement{Src: image.Rect(0, 20, 30, 60)})
 
 	for key := range vx.graphicsNext {
 		if key.w != 3 || key.h != 2 {

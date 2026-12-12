@@ -173,18 +173,13 @@ type KittyImage struct {
 	reqW  int
 	reqH  int
 	reqPW int
-	reqPH int
-	xOff  int // placement offset within the first cell, pixels
-	yOff  int
-	z     int32 // kitty z index; negative draws under the terminal's text
-	// The part of the image to show, in pixels. Zero width means all of it.
-	srcX, srcY, srcW, srcH int
-	cellPixW               int
-	cellPixH               int
-	uploaded               int32
-	encoding               int32
-	destroyed              int32
-	buf                    *bytes.Buffer
+	reqPH     int
+	cellPixW  int
+	cellPixH  int
+	uploaded  int32
+	encoding  int32
+	destroyed int32
+	buf       *bytes.Buffer
 	// raw is straight (non premultiplied) rgba, set instead of buf when the
 	// image goes out as f=32 rather than a png.
 	raw []byte
@@ -229,8 +224,30 @@ func (vx *Vaxis) NewKittyPixels(img image.Image) *KittyImage {
 	return k
 }
 
-// Draw draws the [Image] to the [Window].
+// Placement is how a [KittyImage] is shown for one frame. The zero value
+// shows the whole image at the window's origin, over the text.
+type Placement struct {
+	// Offset is the pixel offset into the first cell (kitty's X and Y keys).
+	// Each axis is clamped at zero and must stay below the cell size.
+	Offset image.Point
+	// Z is the kitty z index. Negative draws under the terminal's text, below
+	// -1073741824 under the cell background too.
+	Z int32
+	// Src is the part of the image to show, in its own pixels; empty means
+	// all of it. One upload shown in pieces, clipped by a pane or covered by
+	// a panel, is one image placed with different Src rectangles.
+	Src image.Rectangle
+}
+
+// Draw places the whole image at the window's origin, as [Window.Place] with
+// a zero [Placement].
 func (k *KittyImage) Draw(win Window) {
+	win.Place(k, Placement{})
+}
+
+// Place shows k in this frame only: a graphic is deleted from the terminal
+// unless it is placed again in the next frame.
+func (win Window) Place(k *KittyImage, p Placement) {
 	if atomicLoad(&k.destroyed) || atomicLoad(&k.encoding) {
 		return
 	}
@@ -240,10 +257,14 @@ func (k *KittyImage) Draw(win Window) {
 	}
 	col, row := win.Origin()
 	log.Trace("placing kitty image at cell %d,%d", col, row)
+	src := p.Src.Canon()
+	if src.Empty() {
+		src = image.Rectangle{}
+	}
 	w, h := k.w, k.h
-	if k.srcW > 0 && k.cellPixW > 0 && k.cellPixH > 0 {
-		w = (k.srcW + k.cellPixW - 1) / k.cellPixW
-		h = (k.srcH + k.cellPixH - 1) / k.cellPixH
+	if src.Dx() > 0 && k.cellPixW > 0 && k.cellPixH > 0 {
+		w = (src.Dx() + k.cellPixW - 1) / k.cellPixW
+		h = (src.Dy() + k.cellPixH - 1) / k.cellPixH
 	}
 	k.vx.place(placementKey{
 		col:  col,
@@ -251,13 +272,13 @@ func (k *KittyImage) Draw(win Window) {
 		id:   k.id,
 		w:    w,
 		h:    h,
-		xOff: k.xOff,
-		yOff: k.yOff,
-		z:    k.z,
-		srcX: k.srcX,
-		srcY: k.srcY,
-		srcW: k.srcW,
-		srcH: k.srcH,
+		xOff: max(p.Offset.X, 0),
+		yOff: max(p.Offset.Y, 0),
+		z:    p.Z,
+		srcX: src.Min.X,
+		srcY: src.Min.Y,
+		srcW: src.Dx(),
+		srcH: src.Dy(),
 	}, k)
 }
 
@@ -386,46 +407,6 @@ func (k *KittyImage) Resize(w int, h int) {
 	k.upload(img)
 }
 
-// SetOffset sets the pixel offset within the first cell at which the
-// image is placed (the kitty graphics protocol X/Y placement keys).
-// Offsets must be non-negative and smaller than the cell size; values
-// are clamped at zero. Takes effect on the next Draw.
-func (k *KittyImage) SetOffset(x int, y int) {
-	if x < 0 {
-		x = 0
-	}
-	if y < 0 {
-		y = 0
-	}
-	k.xOff = x
-	k.yOff = y
-}
-
-// SetZIndex sets the kitty z index for placements made after it. A negative z
-// draws the image under the terminal's text, which is what lets an application
-// paint chrome behind real cells; below -1073741824 it goes under the cell
-// background too. The default, 0, draws over text.
-//
-// Takes effect on the next Draw.
-func (k *KittyImage) SetZIndex(z int32) {
-	k.z = z
-}
-
-// SetSourceRect limits placements to a rectangle of the image, in the image's
-// own pixels. A zero width means the whole image, which is the default.
-//
-// This is how one upload is shown in pieces: a surface clipped by a pane edge
-// or covered by a panel is the same image placed at a different source
-// rectangle, not a second image of the visible part.
-//
-// Takes effect on the next Draw.
-func (k *KittyImage) SetSourceRect(x, y, w, h int) {
-	if w < 0 || h < 0 {
-		w, h = 0, 0
-	}
-	k.srcX, k.srcY, k.srcW, k.srcH = x, y, w, h
-}
-
 // PixelSize returns the dimensions of the encoded image in pixels.
 func (k *KittyImage) PixelSize() (w int, h int) {
 	return k.pw, k.ph
@@ -435,7 +416,7 @@ func (k *KittyImage) PixelSize() (w int, h int) {
 // preserving aspect ratio and upscaling if needed. Unlike Resize, the
 // encoded image is exactly the scaled bitmap: no cell rounding is
 // applied to it, so PixelSize afterwards reports the true footprint
-// (for pixel-precise placement together with SetOffset). Resizing is
+// (for pixel-precise placement with [Placement.Offset]). Resizing is
 // done in a separate goroutine; a [Redraw] event is posted when
 // complete.
 func (k *KittyImage) ResizePixels(w int, h int) {
