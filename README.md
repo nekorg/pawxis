@@ -4,6 +4,45 @@
 It begins with them, but ends with me. Their son, Vaxis
 ```
 
+## About this fork
+
+pawxis is [pawbar](https://github.com/nekorg/pawbar)'s fork of
+[rockorager/vaxis](https://github.com/rockorager/vaxis), tuned for kitty. It
+uses kitty features other terminals don't have, and can assume kitty outright.
+Other terminals still go through the usual capability detection. The Go module
+path is unchanged, so use it through a `replace` directive.
+
+### kitty specific
+
+- **kitty-only mode:** `Options.KittyOnly`, or the `kittyonly` build tag, skips
+  capability detection and folds the compatibility branches out of the render
+  loop.
+- **Graphics:** raw RGBA through shared memory instead of PNG, kitty's replies
+  silenced, placements with an explicit z index that can show part of an image,
+  matched by key and staged per frame (`Window.Place`), image deletes inside
+  the synchronized render, and `DataStrip`, an image read by shaders and updated
+  by frame edits.
+- **Text sizing (OSC 66):** probes for the scale key, pins the width of
+  non-ASCII graphemes, reserves the cells a scaled grapheme covers, and draws,
+  moves and erases multicell characters as one unit.
+- **Mouse:** detailed mouse reports (mode 5523), giving pixel and high
+  resolution scrolling as a `Scroll` event, click counts, held buttons,
+  timestamps, and enter and leave. SGR pixel reports outside the window are
+  read as negative positions, with `Mouse.Outside`.
+
+### Other changes
+
+- Images are resampled with Catmull-Rom instead of nearest neighbour.
+- A writer for control sequences the application sends itself.
+- `NewOffscreenWindow`, for testing layout code against a snapshot of the
+  staged frame.
+- Faster rendering: panes filled a row at a time, ASCII measured without a
+  table, cell strings interned.
+- The window size comes from the kernel before the terminal, and a resize the
+  terminal doesn't report in band is still picked up.
+- Asking for a cell outside the screen returns instead of panicking.
+- TTY paths are opened with `O_NOCTTY`.
+
 Vaxis is a Terminal User Interface (TUI) library for go. Vaxis supports modern
 terminal features, such as styled underlines and graphics. A widgets package is
 provided with some useful widgets.
