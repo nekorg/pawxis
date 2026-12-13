@@ -26,8 +26,9 @@ func TestAssumeKittySetsEveryCapability(t *testing.T) {
 	vx.assumeKitty(Options{EnableSGRPixels: true})
 
 	// sixels is deliberately off: kitty graphics is strictly better and
-	// enabling it only turns on sixel scrolling.
-	unset := map[string]bool{"sixels": true}
+	// enabling it only turns on sixel scrolling. detailedMouse is newer
+	// than the kitty this assumes, so it is always asked.
+	unset := map[string]bool{"sixels": true, "detailedMouse": true}
 
 	caps := reflect.ValueOf(vx.caps)
 	for i := 0; i < caps.NumField(); i += 1 {

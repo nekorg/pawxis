@@ -39,6 +39,8 @@ type scroll struct {
 	offset int
 	// pending is the pending scroll amount
 	pending int
+	// partial is the fraction of a line smooth scrolling has built up
+	partial float64
 	// wantsCursor is true if we need to ensure the cursor is in view
 	wantsCursor bool
 }
@@ -106,6 +108,22 @@ func (d *Dynamic) HandleEvent(ev vaxis.Event, ph vxfw.EventPhase) (vxfw.Command,
 			d.scroll.pending -= 3
 			return vxfw.ConsumeAndRedraw(), nil
 		}
+	case vaxis.Scroll:
+		_, dy := ev.Lines(3)
+		if dy == 0 {
+			return nil, nil
+		}
+		if (dy > 0) != (d.scroll.partial > 0) {
+			d.scroll.partial = 0
+		}
+		d.scroll.partial += dy
+		whole := int(d.scroll.partial + math.Copysign(1e-9, d.scroll.partial))
+		d.scroll.partial -= float64(whole)
+		if whole == 0 {
+			return vxfw.ConsumeEventCmd{}, nil
+		}
+		d.scroll.pending += whole
+		return vxfw.ConsumeAndRedraw(), nil
 	}
 	return nil, nil
 }

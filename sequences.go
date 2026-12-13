@@ -104,6 +104,7 @@ const (
 	mouseFocusEvents   = 1004
 	mouseSGR           = 1006
 	mouseSGRPixels     = 1016
+	mouseDetailed      = 5523
 	alternateScreen    = 1049
 	bracketedPaste     = 2004
 	synchronizedUpdate = 2026

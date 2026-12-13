@@ -42,6 +42,7 @@ type capabilities struct {
 	// that writes one has to write the other or the pair goes incoherent.
 	textScale     bool
 	sgrPixels     bool
+	detailedMouse bool
 	programStatus bool
 	shmGraphics   bool
 }
@@ -106,6 +107,15 @@ type Options struct {
 	// EnableSGRPixels provides pixel level precision of mouse movement. This has
 	// no effect if DisableMouse is true
 	EnableSGRPixels bool
+
+	// EnableDetailedMouse asks the terminal for kitty's detailed mouse
+	// reports (mode 5523) and turns them on if it has them, KittyOnly
+	// included: kitty before 1.0 lacks them. scrolling then arrives as
+	// [Scroll] instead of wheel presses, and [Mouse] carries click counts,
+	// held buttons and times. until the answer, and without them, reports
+	// stay legacy; [DetailedMouse] carries the answer. no effect with
+	// DisableMouse.
+	EnableDetailedMouse bool
 
 	// KittyOnly asserts the terminal is kitty and skips capability
 	// detection: no queries, no round trips, no alt screen flip to ask them
@@ -190,6 +200,7 @@ type Vaxis struct {
 	kittyFlags       int
 	kittyOnly        bool
 	disableMouse     bool
+	detailedMouse    bool
 	disableKittyKB   bool
 	visibility       visibilityState
 	chFg             chan string
@@ -282,6 +293,7 @@ func New(opts Options) (*Vaxis, error) {
 		opts.EventQueueSize = 1024
 	}
 
+	vx.detailedMouse = opts.EnableDetailedMouse && !opts.DisableMouse
 	if opts.DisableMouse {
 		vx.disableMouse = true
 	}
@@ -1468,6 +1480,20 @@ func (vx *Vaxis) handleSequence(seq ansi.Sequence) {
 				case 1, 2:
 					vx.PostEventBlocking(capabilitySgrPixels{})
 				}
+			case mouseDetailed:
+				if seq.NumParameters < 2 || !vx.detailedMouse {
+					return
+				}
+				on := seq.Param(1) == 1 || seq.Param(1) == 2
+				vx.mu.Lock()
+				vx.caps.detailedMouse = on
+				suspended := vx.suspended
+				vx.mu.Unlock()
+				if on && !suspended {
+					_, _ = vx.tw.WriteControlString(decset(mouseDetailed))
+				}
+				vx.PostEventBlocking(DetailedMouse{Supported: on})
+				return
 			case 2026:
 				if seq.NumParameters < 2 {
 					log.Error("not enough DECRPM params")
@@ -1529,6 +1555,15 @@ func (vx *Vaxis) handleSequence(seq ansi.Sequence) {
 				}
 			}
 		case 'M', 'm':
+			if seq.Final == 'M' && len(intermediates) == 1 && intermediates[0] == '>' {
+				vx.mu.Lock()
+				ws := vx.winSize
+				vx.mu.Unlock()
+				if ev, ok := parseDetailedMouse(seq, ws); ok {
+					vx.PostEventBlocking(ev)
+				}
+				return
+			}
 			// SGR reports come in as ansi.MouseSeq, this is anything else
 			log.Error("[CSI] unknown sequence: %s", seq)
 			return
@@ -2160,6 +2195,18 @@ func (vx *Vaxis) enableModes() {
 		if vx.caps.sgrPixels {
 			b.WriteString(decset(mouseSGRPixels))
 		}
+		if vx.detailedMouse {
+			// only once kitty said yes, so a kitty without it is not
+			// handed a mode it logs as a parse error
+			vx.mu.Lock()
+			known := vx.caps.detailedMouse
+			vx.mu.Unlock()
+			if known {
+				b.WriteString(decset(mouseDetailed))
+			} else {
+				b.WriteString(decrqm(mouseDetailed))
+			}
+		}
 	}
 
 	_, _ = vx.tw.WriteControlString(b.String())
@@ -2183,6 +2230,12 @@ func (vx *Vaxis) disableModes() {
 
 		if vx.caps.sgrPixels {
 			_, _ = vx.tw.WriteControlString(decrst(mouseSGRPixels))
+		}
+		vx.mu.Lock()
+		detailed := vx.caps.detailedMouse
+		vx.mu.Unlock()
+		if detailed {
+			_, _ = vx.tw.WriteControlString(decrst(mouseDetailed))
 		}
 	}
 	if vx.caps.sixels {

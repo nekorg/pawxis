@@ -194,6 +194,9 @@ const (
 	EventPaste
 	// A mouse leave event (see commit: https://github.com/kovidgoyal/kitty/commit/4d3bbd8 )
 	EventLeave
+	// the pointer entered the window. only kitty's detailed mouse reports
+	// (mode 5523) send it, otherwise the first motion is the only sign
+	EventEnter
 )
 
 // String returns a human-readable description of the keypress, suitable for use

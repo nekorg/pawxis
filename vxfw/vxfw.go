@@ -512,6 +512,11 @@ func (a *App) Run(w Widget) error {
 				if err != nil {
 					return err
 				}
+			case vaxis.Scroll:
+				err := mh.handleScroll(a, ev)
+				if err != nil {
+					return err
+				}
 			case vaxis.FocusIn:
 				cmd, err := tryHandleEvent(w, MouseEnter{}, TargetPhase)
 				if err != nil {
@@ -694,6 +699,26 @@ type mouseHandler struct {
 
 func (m *mouseHandler) handleEvent(app *App, ev vaxis.Mouse) error {
 	m.mouse = &ev
+	return m.dispatch(app, ev)
+}
+
+// handleScroll delivers a scroll to the widgets under it, which is also where
+// the pointer is now.
+func (m *mouseHandler) handleScroll(app *App, ev vaxis.Scroll) error {
+	m.mouse = &vaxis.Mouse{
+		Button:    vaxis.MouseNoButton,
+		EventType: vaxis.EventMotion,
+		Row:       ev.Row,
+		Col:       ev.Col,
+		XPixel:    ev.XPixel,
+		YPixel:    ev.YPixel,
+		Outside:   ev.Outside,
+		Modifiers: ev.Modifiers,
+	}
+	return m.dispatch(app, ev)
+}
+
+func (m *mouseHandler) dispatch(app *App, ev vaxis.Event) error {
 	// Always do an update
 	err := m.update(app, m.lastFrame)
 	if err != nil {

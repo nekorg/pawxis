@@ -1,6 +1,8 @@
 package vaxis
 
 import (
+	"time"
+
 	"go.rockorager.dev/vaxis/ansi"
 )
 
@@ -17,6 +19,20 @@ type Mouse struct {
 	// left it, or a leave. Row and Col mean nothing then. only known with
 	// SGR pixel reporting, since cell reports never leave the grid.
 	Outside bool
+
+	// the rest is only filled in by kitty's detailed reports, see
+	// [Options].EnableDetailedMouse; Detailed says this one was.
+	Detailed bool
+	// Serial identifies the event to the terminal, for protocols that
+	// want proof of a real click. opaque.
+	Serial uint32
+	// Time is on the terminal's clock, only differences mean anything
+	Time time.Duration
+	// Held is the buttons down after the event.
+	Held MouseButtons
+	// Count is the press's place in a run of clicks, 2 for a double, on
+	// the press and its release. kitty counts with its click_interval.
+	Count int
 }
 
 // MouseButton represents a mouse button

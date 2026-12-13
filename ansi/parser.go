@@ -18,7 +18,8 @@ const eof rune = -1
 
 const (
 	MaxIntermediate = 4
-	MaxCSIParams    = 24
+	// kitty's detailed mouse reports (mode 5523) need 32
+	MaxCSIParams    = 32
 	InlineCSIParams = 12
 )
 
