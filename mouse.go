@@ -17,7 +17,8 @@ type Mouse struct {
 	YPixel    int
 	// Outside says the pointer is off the window: a held-button drag that
 	// left it, or a leave. Row and Col mean nothing then. only known with
-	// SGR pixel reporting, since cell reports never leave the grid.
+	// SGR pixel or kitty's detailed reports, since cell reports never leave
+	// the grid.
 	Outside bool
 
 	// the rest is only filled in by kitty's detailed reports, see
