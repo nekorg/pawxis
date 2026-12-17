@@ -134,7 +134,9 @@ func (vx *Vaxis) flushPendingDeletesControl() {
 // before drawing a frame when rendering can be suppressed by visibility
 // reports.
 func (vx *Vaxis) BeginGraphicsFrame() {
-	vx.graphicsNext = map[placementKey]placer{}
+	for key := range vx.graphicsNext {
+		delete(vx.graphicsNext, key)
+	}
 }
 
 // place stages a placement for the next frame.
